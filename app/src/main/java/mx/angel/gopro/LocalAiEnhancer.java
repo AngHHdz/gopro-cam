@@ -265,7 +265,7 @@ public final class LocalAiEnhancer {
                 float rr=((p>>16)&255)/255f, gg=((p>>8)&255)/255f, bb=(p&255)/255f;
                 float lum=.299f*rr+.587f*gg+.114f*bb;
                 if(!documentMode) {
-                    float local=illumination[gy*gridW+Math.min(gridW-1,x/gridSize)];
+                    float local=sampleGrid(illumination,gridW,gridH,x,y,gridSize);
                     float shadowWeight=clamp((.58f-local)/.58f);
                     float highlightProtect=clamp((.96f-lum)/.30f);
                     float localGain=1f+(gain-1f)*shadowWeight*highlightProtect;
@@ -335,6 +335,18 @@ public final class LocalAiEnhancer {
     private static int bilinear(int a,int b,int c,int d,float x,float y){
         float top=a+(b-a)*x,bottom=c+(d-c)*x;
         return clamp8(top+(bottom-top)*y);
+    }
+
+    private static float sampleGrid(float[] grid,int gw,int gh,int x,int y,int cell) {
+        float fx=(x+.5f)/cell-.5f, fy=(y+.5f)/cell-.5f;
+        int x0=Math.max(0,Math.min(gw-1,(int)Math.floor(fx)));
+        int y0=Math.max(0,Math.min(gh-1,(int)Math.floor(fy)));
+        int x1=Math.min(gw-1,x0+1), y1=Math.min(gh-1,y0+1);
+        float tx=Math.max(0f,Math.min(1f,fx-(float)Math.floor(fx)));
+        float ty=Math.max(0f,Math.min(1f,fy-(float)Math.floor(fy)));
+        float a=grid[y0*gw+x0]*(1f-tx)+grid[y0*gw+x1]*tx;
+        float b=grid[y1*gw+x0]*(1f-tx)+grid[y1*gw+x1]*tx;
+        return a*(1f-ty)+b*ty;
     }
 
     private static float luma(int p) {
