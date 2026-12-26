@@ -325,7 +325,7 @@ public class MainActivity extends Activity {
         }, "NAFNet-Download").start();
     }
 
-    @JavascriptInterface public void enhanceAi(String base64Jpeg, int strength) {
+    @JavascriptInterface public void enhanceAi(String base64Jpeg, int strength, boolean documentMode, boolean fisheye) {
         new Thread(() -> {
             Bitmap input = null;
             try {
@@ -333,7 +333,7 @@ public class MainActivity extends Activity {
                 byte[] bytes = Base64.decode(base64Jpeg, Base64.DEFAULT);
                 input = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                 if (input == null) throw new IOException("No se pudo decodificar la fotografía.");
-                Bitmap enhanced = new LocalAiEnhancer(this).enhance(input, strength, this::reportAiProgress);
+                Bitmap enhanced = new LocalAiEnhancer(this).enhance(input, strength, documentMode, fisheye, this::reportAiProgress);
                 Bitmap old = pendingAiBitmap;
                 pendingAiBitmap = enhanced;
                 if (old != null && old != enhanced && !old.isRecycled()) old.recycle();
