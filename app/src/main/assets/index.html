@@ -12,6 +12,7 @@ label{display:flex;justify-content:space-between;align-items:center;gap:8px;text
 label select,label input{width:55%}
 summary{padding:10px;cursor:pointer}
 </style>
+<p><b id="link">○ Sin conexión</b> <button id="conn">Conectar</button></p>
 <p id="msg" role="status">Conectando…</p>
 <img id="live" alt="Vista en vivo" hidden>
 <p hidden><button id="see">Ver cámara</button></p>
@@ -164,5 +165,18 @@ $('apply').onclick=apply;
 $('orig').onclick=()=>{show();say('Original')};
 $('save').onclick=()=>$('c').toBlob(b=>download(b,'mejorada_'+name),'image/jpeg',.97);
 $('saveo').onclick=()=>download(blob,name);
-refresh().then(()=>say('Lista')).catch(()=>say('Sin respuesta. Revisa el Wi-Fi de la GoPro y recarga.'));
+let online=false,checking=false;
+async function check(force){
+  if(checking||busy)return;checking=true;
+  try{
+    if(!online||force){Android.connect();await refresh();say('Lista')}
+    else await get(G+'/status');
+    online=true;
+  }catch{online=false;rec=false;$('shot').className='';say('Conéctate al Wi-Fi de la GoPro y pulsa Conectar')}
+  $('link').textContent=online?'● Conectada':'○ Sin conexión';
+  $('link').style.color=online?'var(--go)':'var(--rec)';
+  checking=false;
+}
+$('conn').onclick=()=>{say('Conectando…');check(true)};
+check();setInterval(check,5000);
 </script></html>

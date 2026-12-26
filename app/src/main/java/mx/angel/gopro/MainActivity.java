@@ -18,11 +18,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-        for (Network n : cm.getAllNetworks()) {
-            NetworkCapabilities c = cm.getNetworkCapabilities(n);
-            if (c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) cm.bindProcessToNetwork(n);
-        }
+        connect();
         WebView w = new WebView(this);
         w.getSettings().setJavaScriptEnabled(true);
         w.addJavascriptInterface(this, "Android");
@@ -49,6 +45,16 @@ public class MainActivity extends Activity {
         });
         setContentView(w);
         w.loadUrl("https://" + HOST + "/");
+    }
+
+    @JavascriptInterface public void connect() {
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        Network wifi = null;
+        for (Network n : cm.getAllNetworks()) {
+            NetworkCapabilities c = cm.getNetworkCapabilities(n);
+            if (c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) wifi = n;
+        }
+        cm.bindProcessToNetwork(wifi);
     }
 
     @JavascriptInterface public boolean save(String data, String name) {
