@@ -148,7 +148,7 @@ public final class LocalAiEnhancer {
         }
     }
 
-    public Bitmap enhance(Bitmap source, int strengthPercent, boolean documentMode, Progress progress) throws Exception {
+    public Bitmap enhance(Bitmap source, int strengthPercent, boolean documentMode, boolean fisheye, Progress progress) throws Exception {
         OrtSession session = ensureSession(progress);
         int width = source.getWidth(), height = source.getHeight();
         int[] original = new int[width * height];
@@ -295,6 +295,12 @@ public final class LocalAiEnhancer {
         result.setPixels(original, 0, width, 0, 0, width, height);
         Arrays.fill(original, 0);
         Arrays.fill(denoised, 0);
+        if (fisheye && !documentMode) {
+            progress.update(98, "Corrigiendo distorsión de lente…");
+            Bitmap corrected = correctFisheye(result, -0.10f);
+            result.recycle();
+            result = corrected;
+        }
         progress.update(100, "Mejora terminada.");
         return result;
     }
