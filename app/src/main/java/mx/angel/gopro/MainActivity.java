@@ -352,6 +352,8 @@ public class MainActivity extends Activity {
         }
     }
 
+    @JavascriptInterface public boolean aiReady() { return new LocalAiEnhancer(this).isModelInstalled(); }
+
     @JavascriptInterface public String aiStatus() {
         return new LocalAiEnhancer(this).status();
     }
