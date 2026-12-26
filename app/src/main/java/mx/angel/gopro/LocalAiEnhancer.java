@@ -6,13 +6,13 @@ import android.graphics.Color;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import ai.onnxruntime.*;
 import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.FloatBuffer;
 import java.security.MessageDigest;
 import java.util.*;
+import ai.onnxruntime.*;
 
 public final class LocalAiEnhancer {
     private static final String MODEL_NAME = "nafnet-sidd-w32.onnx";
@@ -23,6 +23,9 @@ public final class LocalAiEnhancer {
     private static final long MODEL_BYTES = 117085438L;
     private static final int TILE = 512;
     private static final int OVERLAP = 32;
+    private static volatile OrtSession cachedSession;
+    private static volatile boolean verifiedThisProcess;
+    private static final Object SESSION_LOCK = new Object();
 
     public interface Progress { void update(int percent, String message); }
 
@@ -40,31 +43,36 @@ public final class LocalAiEnhancer {
 
     public String status() {
         return isModelInstalled()
-            ? "NAFNet SIDD listo. Procesamiento neuronal local disponible."
-            : "Modelo NAFNet no descargado. Descarga inicial aproximada: 117 MB.";
+            ? "NAFNet SIDD instalado. Procesamiento neuronal local disponible."
+            : "NAFNet no instalado. Descarga inicial aproximada: 117 MB.";
     }
 
     public void downloadModel(Progress progress) throws Exception {
         File target = modelFile();
         if (target.isFile() && target.length() == MODEL_BYTES &&
                 MODEL_SHA256.equals(sha256(target))) {
-            progress.update(100, "Modelo NAFNet verificado y listo.");
+            verifiedThisProcess = true;
+            progress.update(100, "Modelo verificado. Preparando motor IA…");
+            ensureSession(progress);
             return;
         }
         if (target.exists()) target.delete();
         File partial = new File(context.getFilesDir(), MODEL_NAME + ".part");
+        if (partial.exists()) partial.delete();
+
         ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
         Network internet = null;
         for (Network n : cm.getAllNetworks()) {
             NetworkCapabilities caps = cm.getNetworkCapabilities(n);
             if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) { internet = n; break; }
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    internet = n; break;
+                }
                 if (internet == null) internet = n;
             }
         }
         if (internet == null) throw new IOException("No hay una red con acceso a Internet para descargar el modelo.");
-        // El proceso puede estar enlazado al Wi-Fi sin Internet de la GoPro.
-        // Abrir la conexión explícitamente sobre la red móvil/Wi-Fi validada.
+
         HttpURLConnection c = (HttpURLConnection) internet.openConnection(new URL(MODEL_URL));
         c.setConnectTimeout(20000);
         c.setReadTimeout(60000);
@@ -73,131 +81,193 @@ public final class LocalAiEnhancer {
         try {
             int code = c.getResponseCode();
             if (code != 200) throw new IOException("Descarga del modelo: HTTP " + code);
-            long expected = c.getContentLengthLong();
             try (InputStream in = new BufferedInputStream(c.getInputStream());
                  OutputStream out = new BufferedOutputStream(new FileOutputStream(partial))) {
                 byte[] buffer = new byte[256 * 1024];
                 long total = 0;
                 int last = -1;
+                long started = System.currentTimeMillis();
                 for (int n; (n = in.read(buffer)) != -1;) {
                     out.write(buffer, 0, n);
                     total += n;
                     int pct = (int)Math.min(99, total * 100L / MODEL_BYTES);
                     if (pct != last) {
                         last = pct;
-                        progress.update(pct, "Descargando modelo NAFNet: " + pct + "%");
+                        long elapsed = Math.max(1, System.currentTimeMillis() - started);
+                        long rate = total * 1000L / elapsed;
+                        long remaining = rate > 0 ? (MODEL_BYTES - total) / rate : 0;
+                        progress.update(pct, "Descargando NAFNet: " + pct + "% · " +
+                            (total / 1048576) + "/112 MB · " + remaining + " s restantes");
                     }
                 }
                 out.flush();
                 if (total != MODEL_BYTES)
                     throw new IOException("Tamaño inesperado del modelo: " + total + " bytes.");
-                if (expected > 0 && total != expected)
-                    throw new IOException("La descarga llegó incompleta.");
             }
             String actual = sha256(partial);
             if (!MODEL_SHA256.equals(actual))
-                throw new IOException("SHA-256 del modelo no coincide. Descarga descartada.");
+                throw new IOException("La verificación SHA-256 falló. Se descartó la descarga.");
             if (!partial.renameTo(target))
                 throw new IOException("No se pudo instalar el modelo en el almacenamiento privado.");
-            progress.update(100, "NAFNet descargado, verificado y listo.");
+            verifiedThisProcess = true;
+            progress.update(100, "Modelo verificado. Preparando motor IA…");
+            ensureSession(progress);
+            progress.update(100, "NAFNet listo para procesar fotografías.");
         } finally {
             c.disconnect();
             if (partial.exists()) partial.delete();
         }
     }
 
+    private OrtSession ensureSession(Progress progress) throws Exception {
+        OrtSession session = cachedSession;
+        if (session != null) return session;
+        synchronized (SESSION_LOCK) {
+            if (cachedSession != null) return cachedSession;
+            File model = modelFile();
+            if (!isModelInstalled()) throw new IOException("Modelo NAFNet incompleto.");
+            if (!verifiedThisProcess) {
+                progress.update(0, "Verificando integridad del modelo…");
+                if (!MODEL_SHA256.equals(sha256(model)))
+                    throw new IOException("El modelo no superó la verificación SHA-256.");
+                verifiedThisProcess = true;
+            }
+            progress.update(0, "Inicializando NAFNet en memoria…");
+            OrtEnvironment env = OrtEnvironment.getEnvironment();
+            OrtSession.SessionOptions options = new OrtSession.SessionOptions();
+            options.setIntraOpNumThreads(Math.max(2, Math.min(4,
+                Runtime.getRuntime().availableProcessors())));
+            options.setInterOpNumThreads(1);
+            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+            try {
+                cachedSession = env.createSession(model.getAbsolutePath(), options);
+            } finally {
+                options.close();
+            }
+            return cachedSession;
+        }
+    }
+
     public Bitmap enhance(Bitmap source, int strengthPercent, Progress progress) throws Exception {
-        File model = modelFile();
-        if (!isModelInstalled() || !MODEL_SHA256.equals(sha256(model)))
-            throw new IOException("El modelo NAFNet no está instalado o no pasó la verificación.");
+        OrtSession session = ensureSession(progress);
         int width = source.getWidth(), height = source.getHeight();
         int[] original = new int[width * height];
         source.getPixels(original, 0, width, 0, 0, width, height);
-        int[] output = new int[width * height];
-
+        int[] denoised = new int[width * height];
         OrtEnvironment env = OrtEnvironment.getEnvironment();
-        OrtSession.SessionOptions options = new OrtSession.SessionOptions();
-        options.setIntraOpNumThreads(Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors())));
-        options.setInterOpNumThreads(1);
-        options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-        try (OrtSession session = env.createSession(model.getAbsolutePath(), options)) {
-            List<Integer> xs = starts(width), ys = starts(height);
-            int total = xs.size() * ys.size(), done = 0;
-            float[] input = new float[3 * TILE * TILE];
-            for (int y0 : ys) {
-                for (int x0 : xs) {
-                    // NAFNet accepts RGB float32 NCHW in [0,1], dimensions multiple of 16.
-                    for (int y = 0; y < TILE; y++) {
-                        int sy = Math.min(height - 1, y0 + y);
-                        for (int x = 0; x < TILE; x++) {
-                            int sx = Math.min(width - 1, x0 + x);
-                            int pixel = original[sy * width + sx];
-                            int index = y * TILE + x;
-                            input[index] = ((pixel >> 16) & 255) / 255.0f;
-                            input[TILE * TILE + index] = ((pixel >> 8) & 255) / 255.0f;
-                            input[2 * TILE * TILE + index] = (pixel & 255) / 255.0f;
-                        }
+
+        List<Integer> xs = starts(width), ys = starts(height);
+        int total = xs.size() * ys.size(), done = 0;
+        float[] input = new float[3 * TILE * TILE];
+        for (int yi = 0; yi < ys.size(); yi++) {
+            int y0 = ys.get(yi);
+            int top = yi == 0 ? 0 : (ys.get(yi - 1) + TILE + y0) / 2 - y0;
+            int bottom = yi == ys.size() - 1 ? Math.min(TILE, height - y0)
+                : (y0 + TILE + ys.get(yi + 1)) / 2 - y0;
+            for (int xi = 0; xi < xs.size(); xi++) {
+                int x0 = xs.get(xi);
+                int left = xi == 0 ? 0 : (xs.get(xi - 1) + TILE + x0) / 2 - x0;
+                int right = xi == xs.size() - 1 ? Math.min(TILE, width - x0)
+                    : (x0 + TILE + xs.get(xi + 1)) / 2 - x0;
+
+                for (int y = 0; y < TILE; y++) {
+                    int sy = Math.min(height - 1, y0 + y);
+                    for (int x = 0; x < TILE; x++) {
+                        int sx = Math.min(width - 1, x0 + x);
+                        int pixel = original[sy * width + sx];
+                        int index = y * TILE + x;
+                        input[index] = ((pixel >> 16) & 255) / 255.0f;
+                        input[TILE * TILE + index] = ((pixel >> 8) & 255) / 255.0f;
+                        input[2 * TILE * TILE + index] = (pixel & 255) / 255.0f;
                     }
-                    try (OnnxTensor tensor = OnnxTensor.createTensor(env,
-                            FloatBuffer.wrap(input), new long[]{1, 3, TILE, TILE});
-                         OrtSession.Result result = session.run(Collections.singletonMap("input", tensor))) {
-                        OnnxTensor outTensor = (OnnxTensor) result.get(0);
-                        FloatBuffer out = outTensor.getFloatBuffer();
-                        out.rewind();
-                        int left = x0 == 0 ? 0 : OVERLAP;
-                        int top = y0 == 0 ? 0 : OVERLAP;
-                        int right = x0 + TILE >= width ? TILE : TILE - OVERLAP;
-                        int bottom = y0 + TILE >= height ? TILE : TILE - OVERLAP;
-                        float blend = Math.max(0.20f, Math.min(0.70f, strengthPercent / 100.0f));
-                        for (int ty = top; ty < bottom; ty++) {
-                            int gy = y0 + ty;
-                            if (gy >= height) continue;
-                            for (int tx = left; tx < right; tx++) {
-                                int gx = x0 + tx;
-                                if (gx >= width) continue;
-                                int i = ty * TILE + tx;
-                                float r = clamp(out.get(i));
-                                float g = clamp(out.get(TILE * TILE + i));
-                                float b = clamp(out.get(2 * TILE * TILE + i));
-                                int oi = gy * width + gx;
-                                int old = original[oi];
-                                int or = (old >> 16) & 255, og = (old >> 8) & 255, ob = old & 255;
-                                int nr = clamp8(or + (r * 255 - or) * blend);
-                                int ng = clamp8(og + (g * 255 - og) * blend);
-                                int nb = clamp8(ob + (b * 255 - ob) * blend);
-                                output[oi] = Color.rgb(nr, ng, nb);
-                            }
-                        }
-                    }
-                    done++;
-                    progress.update(done * 100 / total, "Reducción de ruido IA: " + done + "/" + total + " bloques");
                 }
+
+                try (OnnxTensor tensor = OnnxTensor.createTensor(env,
+                        FloatBuffer.wrap(input), new long[]{1, 3, TILE, TILE});
+                     OrtSession.Result result = session.run(Collections.singletonMap("input", tensor))) {
+                    OnnxTensor outTensor = (OnnxTensor) result.get(0);
+                    FloatBuffer out = outTensor.getFloatBuffer();
+                    for (int ty = top; ty < bottom; ty++) {
+                        int gy = y0 + ty;
+                        if (gy >= height) continue;
+                        for (int tx = left; tx < right; tx++) {
+                            int gx = x0 + tx;
+                            if (gx >= width) continue;
+                            int i = ty * TILE + tx;
+                            float r = clamp(out.get(i));
+                            float g = clamp(out.get(TILE * TILE + i));
+                            float b = clamp(out.get(2 * TILE * TILE + i));
+                            int oi = gy * width + gx;
+                            int old = original[oi];
+                            int or = (old >> 16) & 255, og = (old >> 8) & 255, ob = old & 255;
+                            float blend = Math.max(0.25f, Math.min(0.70f, strengthPercent / 100.0f));
+                            denoised[oi] = Color.rgb(
+                                clamp8(or + (r * 255 - or) * blend),
+                                clamp8(og + (g * 255 - og) * blend),
+                                clamp8(ob + (b * 255 - ob) * blend));
+                        }
+                    }
+                }
+                done++;
+                progress.update(done * 100 / total,
+                    "Reducción de ruido IA: " + (done * 100 / total) + "% · bloque " + done + "/" + total);
             }
-        } finally {
-            options.close();
         }
 
-        // Mild shadow lift and local tonal curve, with highlight protection.
-        // No geometry changes or generated content.
-        float gamma = 0.92f;
-        for (int i = 0; i < output.length; i++) {
-            int p = output[i];
-            int r = tone((p >> 16) & 255, gamma);
-            int g = tone((p >> 8) & 255, gamma);
-            int b = tone(p & 255, gamma);
-            output[i] = Color.rgb(r, g, b);
+        // Adaptive exposure based on the median luminance, with a soft highlight shoulder.
+        // It raises dark midtones without simply multiplying every channel and clipping the window.
+        int[] histogram = new int[256];
+        for (int p : denoised) {
+            int y = (int)(0.2126f * ((p >> 16) & 255) +
+                          0.7152f * ((p >> 8) & 255) + 0.0722f * (p & 255));
+            histogram[Math.max(0, Math.min(255, y))]++;
+        }
+        int half = denoised.length / 2, count = 0, median = 0;
+        for (; median < 256; median++) { count += histogram[median]; if (count >= half) break; }
+        float yMedian = Math.max(0.015f, median / 255.0f);
+        float targetMedian = 0.19f;
+        float gain = targetMedian * (1.0f - yMedian) /
+            (yMedian * (1.0f - targetMedian));
+        gain = Math.max(1.0f, Math.min(2.8f, gain));
+
+        int[] enhanced = new int[denoised.length];
+        for (int y = 0; y < height; y++) {
+            int row = y * width;
+            for (int x = 0; x < width; x++) {
+                int idx = row + x, p = denoised[idx];
+                float r = ((p >> 16) & 255) / 255.0f;
+                float g = ((p >> 8) & 255) / 255.0f;
+                float b = (p & 255) / 255.0f;
+                float lum = 0.2126f*r + 0.7152f*g + 0.0722f*b;
+                float exposed = (gain * lum) / (1.0f + (gain - 1.0f) * lum);
+                float ratio = lum > 0.0005f ? exposed / lum : 1.0f;
+                r = clamp(r * ratio); g = clamp(g * ratio); b = clamp(b * ratio);
+
+                // Subtle edge recovery from existing pixels only; no synthetic texture.
+                if (x > 0 && x < width - 1 && y > 0 && y < height - 1) {
+                    float center = lum;
+                    float neighbours = 0;
+                    neighbours += luma(denoised[idx - 1]);
+                    neighbours += luma(denoised[idx + 1]);
+                    neighbours += luma(denoised[idx - width]);
+                    neighbours += luma(denoised[idx + width]);
+                    float edge = center - neighbours * 0.25f;
+                    float sharpen = Math.max(-0.025f, Math.min(0.025f, edge * 0.16f));
+                    r = clamp(r + sharpen); g = clamp(g + sharpen); b = clamp(b + sharpen);
+                }
+                enhanced[idx] = Color.rgb(clamp8(r*255), clamp8(g*255), clamp8(b*255));
+            }
+            if ((y & 127) == 0) progress.update(90 + (y * 10 / height),
+                "Ajustando sombras y detalle: " + (90 + y * 10 / height) + "%");
         }
         Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        result.setPixels(output, 0, width, 0, 0, width, height);
+        result.setPixels(enhanced, 0, width, 0, 0, width, height);
+        progress.update(100, "Mejora terminada.");
         return result;
     }
 
-    private static int tone(int value, float gamma) {
-        float v = value / 255.0f;
-        // Lift dark/mid tones gently; highlights approach unity with a smooth shoulder.
-        float lifted = (float)Math.pow(v, gamma);
-        float shoulder = 1.0f - (1.0f - lifted) * (1.0f - 0.08f * lifted);
-        return clamp8(shoulder * 255.0f);
+    private static float luma(int p) {
+        return (0.2126f*((p>>16)&255) + 0.7152f*((p>>8)&255) + 0.0722f*(p&255))/255.0f;
     }
     private static float clamp(float v) { return Math.max(0f, Math.min(1f, v)); }
     private static int clamp8(float v) { return Math.max(0, Math.min(255, Math.round(v))); }
@@ -205,13 +275,10 @@ public final class LocalAiEnhancer {
     private static List<Integer> starts(int length) {
         List<Integer> list = new ArrayList<>();
         if (length <= TILE) { list.add(0); return list; }
-        int p = 0;
-        while (p + TILE < length) {
-            list.add(p);
-            p += TILE - 2 * OVERLAP;
-        }
+        int step = TILE - 2 * OVERLAP;
+        for (int p = 0; p + TILE < length; p += step) list.add(p);
         int last = length - TILE;
-        if (list.get(list.size() - 1) != last) list.add(last);
+        if (list.isEmpty() || list.get(list.size() - 1) != last) list.add(last);
         return list;
     }
 
