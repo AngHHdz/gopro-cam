@@ -1,6 +1,8 @@
 package mx.angel.gopro;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.content.ContentValues;
 import android.net.*;
 import android.os.Bundle;
@@ -273,6 +275,80 @@ public class MainActivity extends Activity {
             return error.toString();
         } catch (Exception ignored) {
             return "{\"error\":\"No se pudo consultar el servidor multimedia\"}";
+        }
+    }
+
+    private volatile Bitmap pendingAiBitmap;
+
+    private void runJs(String expression) {
+        if (web != null) runOnUiThread(() -> web.evaluateJavascript(expression, null));
+    }
+
+    @JavascriptInterface public void downloadAiModel() {
+        new Thread(() -> {
+            try {
+                new LocalAiEnhancer(this).downloadModel((percent, message) ->
+                    runJs("window.onAiStatus && window.onAiStatus(" + JSONObject.quote(message) + ")"));
+                runJs("window.onAiModelReady && window.onAiModelReady()");
+            } catch (Exception e) {
+                runJs("window.onAiError && window.onAiError(" +
+                    JSONObject.quote("No se pudo instalar NAFNet: " + e.getMessage()) + ")");
+            }
+        }, "NAFNet-Download").start();
+    }
+
+    @JavascriptInterface public void enhanceAi(String base64Jpeg, int strength) {
+        new Thread(() -> {
+            Bitmap input = null;
+            try {
+                byte[] bytes = Base64.decode(base64Jpeg, Base64.DEFAULT);
+                input = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (input == null) throw new IOException("No se pudo decodificar la fotografía.");
+                final Bitmap source = input;
+                Bitmap enhanced = new LocalAiEnhancer(this).enhance(source, strength, (percent, message) ->
+                    runJs("window.onAiStatus && window.onAiStatus(" + JSONObject.quote(message) + ")"));
+                Bitmap old = pendingAiBitmap;
+                pendingAiBitmap = enhanced;
+                if (old != null && !old.isRecycled()) old.recycle();
+
+                int max = 1400;
+                float scale = Math.min(1f, max / (float)Math.max(enhanced.getWidth(), enhanced.getHeight()));
+                Bitmap preview = scale < 1f
+                    ? Bitmap.createScaledBitmap(enhanced, Math.max(1, Math.round(enhanced.getWidth()*scale)),
+                        Math.max(1, Math.round(enhanced.getHeight()*scale)), true)
+                    : enhanced;
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                preview.compress(Bitmap.CompressFormat.JPEG, 88, out);
+                String data = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                if (preview != enhanced) preview.recycle();
+                String name = "NAFNet_" + System.currentTimeMillis() + ".jpg";
+                runJs("window.onAiDone && window.onAiDone(" +
+                    JSONObject.quote("data:image/jpeg;base64," + data) + "," +
+                    JSONObject.quote(name) + ")");
+            } catch (Exception e) {
+                runJs("window.onAiError && window.onAiError(" +
+                    JSONObject.quote("Falló el procesamiento IA: " + e.getMessage()) + ")");
+            } finally {
+                if (input != null && !input.isRecycled()) input.recycle();
+            }
+        }, "NAFNet-Inference").start();
+    }
+
+    @JavascriptInterface public boolean saveAiResult() {
+        Bitmap bitmap = pendingAiBitmap;
+        if (bitmap == null || bitmap.isRecycled()) return false;
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Images.Media.DISPLAY_NAME, "GoPro_NAFNet_" + System.currentTimeMillis() + ".jpg");
+        values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+        values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GoPro/Enhanced");
+        Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+        if (uri == null) return false;
+        try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 96, stream)) throw new IOException("No se pudo codificar JPEG.");
+            return true;
+        } catch (IOException e) {
+            getContentResolver().delete(uri, null, null);
+            return false;
         }
     }
 
