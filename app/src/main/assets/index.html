@@ -233,7 +233,7 @@ let online=false,checking=false;
 async function check(force){
   if(checking||busy)return;checking=true;
   try{
-    if(!online||force){Android.connect();await refresh();say('Lista')}
+    if(!online||force){Android.connect();await refresh();const clock=Android.syncCameraClock();say(clock)}
     else await get(G+'/status');
     online=true;
   }catch{online=false;rec=false;$('shot').className='';say('Conéctate al Wi-Fi de la GoPro y pulsa Conectar')}
