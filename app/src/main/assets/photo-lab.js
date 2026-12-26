@@ -87,7 +87,7 @@
     $('sdStatus').textContent=message;
     $('sdDownload').disabled=false;
     $('sdAi').disabled=!sourceImage || !Android.aiReady();
-    $('sdProgressText').textContent=message;
+    showProgress(0,message);
     updateAiState();
   };
   window.onAiDone = (dataUrl, name) => {
@@ -109,7 +109,6 @@
     $('sdStatus').textContent=message;
     $('sdProgressText').textContent=message;
     $('sdProgress').value=ok?100:0;
-  };
   };
 
   async function loadGallery() {
@@ -183,7 +182,7 @@
     if(!sourceImage || !Android.aiReady())return;
     $('sdAi').disabled=true;$('sdSave').disabled=true;
     status.textContent='Preparando fotografía para NAFNet…';
-    if(!sourceBlob) { status.textContent='No se conservó el archivo original. Vuelve a seleccionar la foto.'; return; }
+    if(!sourceBlob) { status.textContent='No se conservó el archivo original. Vuelve a seleccionar la foto.'; $('sdAi').disabled=false; return; }
     showProgress(0,'Preparando archivo original sin recomprimir…');
     const reader=new FileReader();
     reader.onload=()=>{
