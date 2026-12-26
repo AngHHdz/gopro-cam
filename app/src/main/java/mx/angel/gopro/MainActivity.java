@@ -314,14 +314,14 @@ public class MainActivity extends Activity {
                 pendingAiBitmap = enhanced;
                 if (old != null && old != enhanced && !old.isRecycled()) old.recycle();
 
-                int max = 1400;
+                int max = 2048;
                 float scale = Math.min(1f, max / (float)Math.max(enhanced.getWidth(), enhanced.getHeight()));
                 Bitmap preview = scale < 1f
                     ? Bitmap.createScaledBitmap(enhanced, Math.max(1, Math.round(enhanced.getWidth()*scale)),
                         Math.max(1, Math.round(enhanced.getHeight()*scale)), true)
                     : enhanced;
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
-                preview.compress(Bitmap.CompressFormat.JPEG, 88, out);
+                preview.compress(Bitmap.CompressFormat.JPEG, 93, out);
                 String data = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
                 if (preview != enhanced) preview.recycle();
                 reportAiProgress(100, "Preparando vista previa…");
