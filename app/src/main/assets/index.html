@@ -26,7 +26,7 @@ summary{padding:10px;cursor:pointer}
 </section>
 <script>
 const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t, wait=ms=>new Promise(r=>setTimeout(r,ms));
-const get=async p=>{const r=await fetch(p,{cache:'no-store'});if(!r.ok)throw Error();return r};
+const get=async p=>{const r=await fetch(p,{cache:'no-store'});if(!r.ok)throw Error(p);return r};
 const G='/gp/gpControl', cmd=p=>get(G+'/command/'+p);
 let info,st,mode=1,view=1,rec=false,busy=false,blob,bmp,name='foto.jpg';
 
@@ -58,8 +58,8 @@ function draw(){
 async function act(fn){
   if(busy||rec)return say('Espera o detén la grabación');
   busy=true;
-  try{await fn();await wait(300);await refresh();say('Listo')}
-  catch{say('La cámara rechazó el cambio (combinación no compatible)');await refresh().catch(()=>{})}
+  try{await fn().catch(async()=>{await wait(1500);await fn()});await wait(300);await refresh();say('Listo')}
+  catch(e){let ok=true;await refresh().catch(()=>ok=false);say(ok?'Falló: '+e.message:'Sin conexión con la cámara')}
   finally{busy=false}
 }
 async function last(){
