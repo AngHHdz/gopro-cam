@@ -168,7 +168,18 @@ function notice(t){
 const download=(b,n)=>{const f=new FileReader();f.onload=()=>notice(Android.save(f.result.split(',')[1],n)?'✓ Foto guardada en Galería/GoPro':'No se pudo guardar');f.readAsDataURL(b)};
 $('apply').onclick=apply;
 $('orig').onclick=()=>{show();say('Original')};
-$('save').onclick=()=>$('c').toBlob(b=>download(b,'mejorada_'+name),'image/jpeg',.97);
+$('save').onclick=()=>{
+  $('c').toBlob(async editedBlob=>{
+    try{
+      const read64=b=>new Promise((resolve,reject)=>{
+        const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(b);
+      });
+      const [edited64,original64]=await Promise.all([read64(editedBlob),read64(blob)]);
+      Android.saveEditedPhoto(edited64,original64,'mejorada_'+name,JSON.stringify({...v}),false);
+      say('Guardando mejora con metadatos EXIF y SHA-256…');
+    }catch(e){say('No se pudo preparar la foto para guardar: '+e.message)}
+  },'image/jpeg',.97);
+};
 $('saveo').onclick=()=>download(blob,name);
 /* Foto documental: fusiona tomas reales, sin IA */
 async function toma(){
