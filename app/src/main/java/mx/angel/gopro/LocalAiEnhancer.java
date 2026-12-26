@@ -305,6 +305,38 @@ public final class LocalAiEnhancer {
         return result;
     }
 
+    // Mild radial correction for the HERO4 Session wide lens.
+    // The coefficient is conservative and should be calibrated against a grid photo.
+    private static Bitmap correctFisheye(Bitmap source, float k1) {
+        int w=source.getWidth(),h=source.getHeight();
+        int[] src=new int[w*h],dst=new int[w*h];
+        source.getPixels(src,0,w,0,0,w,h);
+        float cx=(w-1)*.5f,cy=(h-1)*.5f,scale=Math.min(w,h)*.5f;
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            float nx=(x-cx)/scale,ny=(y-cy)/scale,r2=nx*nx+ny*ny;
+            float factor=1f+k1*r2;
+            float sx=cx+nx*factor*scale,sy=cy+ny*factor*scale;
+            int x0=(int)Math.floor(sx),y0=(int)Math.floor(sy);
+            if(x0<0||y0<0||x0>=w-1||y0>=h-1){dst[y*w+x]=Color.BLACK;continue;}
+            float fx=sx-x0,fy=sy-y0;
+            int p00=src[y0*w+x0],p10=src[y0*w+x0+1];
+            int p01=src[(y0+1)*w+x0],p11=src[(y0+1)*w+x0+1];
+            int a=bilinear((p00>>>24)&255,(p10>>>24)&255,(p01>>>24)&255,(p11>>>24)&255,fx,fy);
+            int r=bilinear((p00>>>16)&255,(p10>>>16)&255,(p01>>>16)&255,(p11>>>16)&255,fx,fy);
+            int g=bilinear((p00>>>8)&255,(p10>>>8)&255,(p01>>>8)&255,(p11>>>8)&255,fx,fy);
+            int b=bilinear(p00&255,p10&255,p01&255,p11&255,fx,fy);
+            dst[y*w+x]=(a<<24)|(r<<16)|(g<<8)|b;
+        }
+        Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        out.setPixels(dst,0,w,0,0,w,h);
+        Arrays.fill(src,0);Arrays.fill(dst,0);
+        return out;
+    }
+    private static int bilinear(int a,int b,int c,int d,float x,float y){
+        float top=a+(b-a)*x,bottom=c+(d-c)*x;
+        return clamp8(top+(bottom-top)*y);
+    }
+
     private static float luma(int p) {
         return (0.2126f*((p>>16)&255) + 0.7152f*((p>>8)&255) + 0.0722f*(p&255))/255.0f;
     }
