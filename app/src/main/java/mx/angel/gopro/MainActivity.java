@@ -1,6 +1,8 @@
 package mx.angel.gopro;
 
 import android.app.Activity;
+import androidx.exifinterface.media.ExifInterface;
+import java.security.MessageDigest;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.content.ContentValues;
@@ -276,6 +278,28 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
             return "{\"error\":\"No se pudo consultar el servidor multimedia\"}";
         }
+    }
+
+    @JavascriptInterface public String syncCameraClock() {
+        HttpURLConnection c = null;
+        try {
+            java.util.Calendar now = java.util.Calendar.getInstance();
+            String bytes = String.format(java.util.Locale.US, "%%%02x%%%02x%%%02x%%%02x%%%02x%%%02x",
+                now.get(java.util.Calendar.YEAR) % 100,
+                now.get(java.util.Calendar.MONTH) + 1,
+                now.get(java.util.Calendar.DAY_OF_MONTH),
+                now.get(java.util.Calendar.HOUR_OF_DAY),
+                now.get(java.util.Calendar.MINUTE),
+                now.get(java.util.Calendar.SECOND));
+            URL url = new URL("http://10.5.5.9/gp/gpControl/command/setup/date_time?p=" + bytes);
+            c = (HttpURLConnection) url.openConnection();
+            c.setConnectTimeout(3500); c.setReadTimeout(3500);
+            int code = c.getResponseCode();
+            if (code == 200) return "Reloj de la GoPro sincronizado con el celular.";
+            return "No se pudo sincronizar el reloj: HTTP " + code;
+        } catch (Exception e) {
+            return "No se pudo sincronizar el reloj: " + e.getClass().getSimpleName();
+        } finally { if (c != null) c.disconnect(); }
     }
 
     private volatile Bitmap pendingAiBitmap;
