@@ -228,11 +228,16 @@
       };
       reader.onerror=()=>{$('sdSave').disabled=false;status.textContent='No se pudo leer el original para preservar EXIF.';};
       reader.readAsDataURL(sourceBlob);
-    }else if(resultMode==='quick' && processedCanvas){
-      const data=processedCanvas.toDataURL('image/jpeg',.96).split(',')[1];
-      const safe='mejorada_'+selectedName.replace(/[^A-Za-z0-9_.-]/g,'_');
-      const ok=Android.save(data,safe);
-      status.textContent=ok?'Fotografía mejorada guardada en Galería/GoPro.':'No se pudo guardar la fotografía.';
+    }else if(resultMode==='quick' && processedCanvas && sourceBlob){
+      const editedBlob= new Promise(resolve=>processedCanvas.toBlob(resolve,'image/jpeg',.97));
+      const read64=b=>new Promise((resolve,reject)=>{
+        const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(b);
+      });
+      Promise.all([editedBlob,Promise.resolve(sourceBlob)]).then(async([edited,original])=>{
+        const [edited64,original64]=await Promise.all([read64(edited),read64(original)]);
+        Android.saveEditedPhoto(edited64,original64,'mejorada_'+selectedName.replace(/[^A-Za-z0-9_.-]/g,'_'),
+          JSON.stringify({engine:'quick-local',profile:'faithful'}),false);
+      }).catch(e=>{status.textContent='No se pudo preservar EXIF: '+e.message;$('sdSave').disabled=false;});
     }
   };
 })();
