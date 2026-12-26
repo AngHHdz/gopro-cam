@@ -336,16 +336,31 @@ public class MainActivity extends Activity {
         }, "NAFNet-Inference").start();
     }
 
+    private void reportSaveProgress(int percent, String message) {
+        runJs("window.onAiSaveProgress && window.onAiSaveProgress(" + percent + "," +
+            JSONObject.quote(message) + ")");
+    }
+
     @JavascriptInterface public void saveAiResult() {
+        final Bitmap bitmap = pendingAiBitmap;
         new Thread(() -> {
-            Bitmap bitmap = pendingAiBitmap;
             if (bitmap == null || bitmap.isRecycled()) {
                 runJs("window.onAiSaved && window.onAiSaved(false,'No hay una mejora para guardar.')");
                 return;
             }
-            runJs("window.onAiSaveStart && window.onAiSaveStart()");
+            File temp = new File(getCacheDir(), "gopro-ai-save-" + System.currentTimeMillis() + ".jpg");
             Uri uri = null;
             try {
+                runJs("window.onAiSaveStart && window.onAiSaveStart()");
+                reportSaveProgress(0, "Codificando JPEG de alta calidad…");
+                try (OutputStream encoded = new BufferedOutputStream(new FileOutputStream(temp))) {
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 97, encoded))
+                        throw new IOException("No se pudo codificar la fotografía.");
+                    encoded.flush();
+                }
+                long total = temp.length();
+                if (total <= 0) throw new IOException("El archivo temporal quedó vacío.");
+
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.Images.Media.DISPLAY_NAME,
                     "GoPro_NAFNet_" + System.currentTimeMillis() + ".jpg");
@@ -353,16 +368,33 @@ public class MainActivity extends Activity {
                 values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GoPro/Enhanced");
                 uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
                 if (uri == null) throw new IOException("No se pudo crear el archivo en Galería.");
-                try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
-                    if (stream == null || !bitmap.compress(Bitmap.CompressFormat.JPEG, 96, stream))
-                        throw new IOException("No se pudo codificar la fotografía.");
-                    stream.flush();
+
+                reportSaveProgress(0, "Guardando en Galería/GoPro/Enhanced…");
+                try (InputStream in = new BufferedInputStream(new FileInputStream(temp));
+                     OutputStream out = new BufferedOutputStream(getContentResolver().openOutputStream(uri))) {
+                    if (out == null) throw new IOException("No se pudo abrir el destino de guardado.");
+                    byte[] buffer = new byte[256 * 1024];
+                    long copied = 0;
+                    int last = -1;
+                    for (int n; (n = in.read(buffer)) != -1;) {
+                        out.write(buffer, 0, n);
+                        copied += n;
+                        int pct = (int)Math.min(99, copied * 100L / total);
+                        if (pct != last) {
+                            last = pct;
+                            reportSaveProgress(pct, "Guardando fotografía: " + pct + "%");
+                        }
+                    }
+                    out.flush();
                 }
+                reportSaveProgress(100, "Fotografía guardada correctamente.");
                 runJs("window.onAiSaved && window.onAiSaved(true,'Fotografía guardada en Pictures/GoPro/Enhanced.')");
             } catch (Exception e) {
                 if (uri != null) getContentResolver().delete(uri, null, null);
                 runJs("window.onAiSaved && window.onAiSaved(false," +
                     JSONObject.quote("Error al guardar: " + e.getMessage()) + ")");
+            } finally {
+                if (temp.exists()) temp.delete();
             }
         }, "NAFNet-Save").start();
     }
