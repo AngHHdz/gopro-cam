@@ -37,7 +37,18 @@ public class MainActivity extends Activity {
                 if (!HOST.equals(u.getHost())) return null;
                 String path = u.getEncodedPath() + (u.getEncodedQuery() == null ? "" : "?" + u.getEncodedQuery());
                 try {
-                    if (path.equals("/")) return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"));
+                    if (path.equals("/photo-lab.js")) return new WebResourceResponse("application/javascript", "utf-8", getAssets().open("photo-lab.js"));
+                    if (path.equals("/")) {
+                        try (InputStream in = getAssets().open("index.html");
+                             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                            byte[] buffer = new byte[8192];
+                            for (int n; (n = in.read(buffer)) != -1;) out.write(buffer, 0, n);
+                            String html = out.toString("UTF-8").replace("</body>",
+                                "<script src=\"/photo-lab.js\"></script></body>");
+                            return new WebResourceResponse("text/html", "utf-8",
+                                new ByteArrayInputStream(html.getBytes("UTF-8")));
+                        }
+                    }
                     int[] ports = path.startsWith("/gp/gpControl") ? new int[]{80} : new int[]{8080, 80};
                     for (int port : ports) {
                         try {
@@ -209,6 +220,10 @@ public class MainActivity extends Activity {
                 });
             }
         }
+    }
+
+    @JavascriptInterface public String aiStatus() {
+        return new LocalAiEnhancer(this).status();
     }
 
     @JavascriptInterface public boolean save(String data, String name) {
