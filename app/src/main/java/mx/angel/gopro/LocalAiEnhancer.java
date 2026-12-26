@@ -3,6 +3,9 @@ package mx.angel.gopro;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import ai.onnxruntime.*;
 import java.io.*;
 import java.net.HttpURLConnection;
@@ -50,7 +53,19 @@ public final class LocalAiEnhancer {
         }
         if (target.exists()) target.delete();
         File partial = new File(context.getFilesDir(), MODEL_NAME + ".part");
-        HttpURLConnection c = (HttpURLConnection) new URL(MODEL_URL).openConnection();
+        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+        Network internet = null;
+        for (Network n : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+            if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) { internet = n; break; }
+                if (internet == null) internet = n;
+            }
+        }
+        if (internet == null) throw new IOException("No hay una red con acceso a Internet para descargar el modelo.");
+        // El proceso puede estar enlazado al Wi-Fi sin Internet de la GoPro.
+        // Abrir la conexión explícitamente sobre la red móvil/Wi-Fi validada.
+        HttpURLConnection c = (HttpURLConnection) internet.openConnection(new URL(MODEL_URL));
         c.setConnectTimeout(20000);
         c.setReadTimeout(60000);
         c.setInstanceFollowRedirects(true);
