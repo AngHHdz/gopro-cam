@@ -11,7 +11,7 @@
     #sdActions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
     #sdLab button:disabled{opacity:.45}
     .sdMuted{font-size:12px;color:#a9bdc7;line-height:1.45}
-    #sdLab input{width:100%}
+    #sdStrength{width:100%;margin:8px 0}
   `;
   document.head.append(style);
   const anchor = $('see')?.parentElement || $('modes');
@@ -27,35 +27,64 @@
       <p id="sdSelected" class="sdMuted">Selecciona una fotografía.</p>
       <img id="sdPreview" hidden alt="Fotografía original">
       <div id="sdActions">
-        <button id="sdEnhance" type="button" disabled>Mejora fiel local</button>
+        <button id="sdQuick" type="button" disabled>Mejora rápida</button>
+        <button id="sdAi" type="button" disabled>Mejora con IA</button>
         <button id="sdSave" type="button" disabled>Guardar mejorada</button>
         <button id="sdReset" type="button" disabled>Ver original</button>
       </div>
-      <img id="sdResult" hidden alt="Fotografía procesada">
-      <p class="sdMuted">Procesamiento local conservador: exposición, contraste y nitidez básica. No es IA generativa. El modelo IA ONNX todavía no está integrado. El original de la SD nunca se modifica.</p>
-      <p class="sdMuted" id="sdAiStatus">IA local: modelo pendiente.</p>
+      <label class="sdMuted" for="sdStrength">Intensidad de IA: <span id="sdStrengthValue">45%</span></label>
+      <input id="sdStrength" type="range" min="25" max="65" step="5" value="45">
+      <button id="sdDownload" type="button">Descargar modelo NAFNet (117 MB)</button>
+      <img id="sdResult" hidden alt="Fotografía mejorada">
+      <p class="sdMuted" id="sdAiStatus">NAFNet: modelo no descargado. La descarga se hace una sola vez; las fotos nunca se envían a Internet.</p>
+      <p class="sdMuted">NAFNet reduce ruido con IA local. Después aplica una curva tonal suave para levantar sombras y proteger luces. No genera ni sustituye objetos. El original de la SD permanece intacto.</p>
     </div>`;
   anchor.after(panel);
 
   const status=$('sdStatus'), grid=$('sdGrid'), preview=$('sdPreview'), result=$('sdResult');
-  let selected=null, sourceImage=null, processedCanvas=null, selectedName='gopro.jpg';
+  let selected=null, sourceImage=null, processedCanvas=null, selectedName='gopro.jpg', resultMode='none';
 
   function imageUrl(path) {
     return '/videos/DCIM/' + path.split('/').map(encodeURIComponent).join('/');
   }
+  function updateAiState(){
+    const ready=!!(window.Android && Android.aiReady && Android.aiReady());
+    $('sdAi').disabled=!ready || !sourceImage;
+    $('sdDownload').hidden=ready;
+    $('sdAiStatus').textContent=ready
+      ? 'NAFNet SIDD listo. Procesamiento neuronal local disponible.'
+      : 'NAFNet no instalado. Descarga inicial de aproximadamente 117 MB. Las fotografías se procesan localmente.';
+  }
+  window.onAiStatus = message => {
+    $('sdStatus').textContent=message;
+    $('sdAiStatus').textContent=message;
+  };
+  window.onAiModelReady = () => {
+    updateAiState();
+    $('sdStatus').textContent='Modelo NAFNet instalado y verificado. Ya puedes mejorar fotografías.';
+  };
+  window.onAiError = message => {
+    $('sdStatus').textContent=message;
+    $('sdAi').disabled=false;
+  };
+  window.onAiDone = (dataUrl, name) => {
+    result.src=dataUrl;
+    result.hidden=false;
+    resultMode='ai';
+    $('sdSave').disabled=false;
+    $('sdStatus').textContent='Mejora neuronal terminada. La vista previa es reducida; al guardar se conserva la resolución original.';
+  };
 
   async function loadGallery() {
-    grid.replaceChildren(); selected=null; sourceImage=null; processedCanvas=null;
+    grid.replaceChildren(); selected=null; sourceImage=null; processedCanvas=null; resultMode='none';
     preview.hidden=true; result.hidden=true;
-    $('sdEnhance').disabled=$('sdSave').disabled=$('sdReset').disabled=true;
+    $('sdQuick').disabled=$('sdAi').disabled=$('sdSave').disabled=$('sdReset').disabled=true;
     status.textContent='Consultando archivos de la GoPro…';
+    updateAiState();
     try {
-      // La lista se consulta desde Java directamente al servidor multimedia :8080.
-      // Así evitamos que WebView o el proxy local alteren la ruta o el puerto.
       if (!window.Android || typeof Android.mediaList !== 'function')
-        throw new Error('El puente Android.mediaList no está disponible. Reinstala la APK actualizada.');
-      const raw = Android.mediaList();
-      const data = JSON.parse(raw);
+        throw new Error('El puente Android.mediaList no está disponible.');
+      const data = JSON.parse(Android.mediaList());
       if (data.error) throw new Error(data.error + (data.hint ? ' ' + data.hint : ''));
       const files=(data.media||[]).flatMap(folder=>(folder.fs||[])
         .filter(file=>{const n=(file.n||'').toLowerCase();return n.endsWith('.jpg')||n.endsWith('.jpeg');})
@@ -70,62 +99,79 @@
         grid.append(b);
       }
       status.textContent=files.length+' fotografías JPG encontradas. Toca una miniatura para abrirla.';
-      $('sdAiStatus').textContent='IA local: '+(window.Android?.aiStatus?.()||'estado no disponible');
+      updateAiState();
     }catch(e){status.textContent='No se pudo leer la SD: '+e.message;}
   }
 
   async function selectPhoto(file){
-    selected=file; selectedName=file.name; processedCanvas=null; result.hidden=true;
+    selected=file; selectedName=file.name; processedCanvas=null; resultMode='none'; result.hidden=true;
     preview.hidden=false; preview.src=imageUrl(file.path);
     $('sdSelected').textContent='Cargando '+file.name+'…';
+    $('sdSave').disabled=true;
     try{
       const response=await fetch(imageUrl(file.path),{cache:'no-store'});
       if(!response.ok)throw new Error('HTTP '+response.status+' al descargar foto');
       const blob=await response.blob();
       sourceImage=await createImageBitmap(blob);
       $('sdSelected').textContent=file.name+' · '+sourceImage.width+' × '+sourceImage.height+' · original de solo lectura';
-      $('sdEnhance').disabled=false; $('sdReset').disabled=false;
-    }catch(e){$('sdSelected').textContent='No se pudo abrir la fotografía: '+e.message;sourceImage=null;}
+      $('sdQuick').disabled=false; $('sdReset').disabled=false;
+      updateAiState();
+    }catch(e){$('sdSelected').textContent='No se pudo abrir la fotografía: '+e.message;sourceImage=null;updateAiState();}
   }
 
-  function faithfulEnhance(){
+  function quickEnhance(){
     if(!sourceImage)return;
-    status.textContent='Aplicando mejora local conservadora…';
+    status.textContent='Aplicando mejora rápida local…';
     const c=document.createElement('canvas');c.width=sourceImage.width;c.height=sourceImage.height;
     const ctx=c.getContext('2d',{willReadFrequently:true});
     ctx.drawImage(sourceImage,0,0);
     const frame=ctx.getImageData(0,0,c.width,c.height),p=frame.data;
-    // Ajuste tonal moderado. No genera píxeles nuevos ni altera la geometría.
-    const exposure=1.12, contrast=1.06;
-    for(let i=0;i<p.length;i+=4){
-      for(let k=0;k<3;k++){
-        let v=p[i+k]/255;
-        v=Math.min(1,Math.max(0,v*exposure));
-        v=(v-.5)*contrast+.5;
-        p[i+k]=Math.round(Math.min(1,Math.max(0,v))*255);
-      }
+    for(let i=0;i<p.length;i+=4)for(let k=0;k<3;k++){
+      let v=p[i+k]/255;v=Math.min(1,Math.max(0,v*1.12));v=(v-.5)*1.06+.5;
+      p[i+k]=Math.round(Math.min(1,Math.max(0,v))*255);
     }
     ctx.putImageData(frame,0,0);
-    // Enfoque suave por máscara de enfoque, aplicado con mezcla limitada.
     const soft=document.createElement('canvas');soft.width=c.width;soft.height=c.height;
     const sx=soft.getContext('2d');sx.filter='blur(1.2px)';sx.drawImage(c,0,0);
     const base=ctx.getImageData(0,0,c.width,c.height), blur=sx.getImageData(0,0,c.width,c.height);
     for(let i=0;i<base.data.length;i+=4)for(let k=0;k<3;k++)
-      base.data[i+k]=Math.max(0,Math.min(255,base.data[i+k]+(base.data[i+k]-blur.data[i+k])*.22));
+      base.data[i+k]=Math.max(0,Math.min(255,base.data[i+k]+(base.data[i+k]-blur.data[i+k])*.18));
     ctx.putImageData(base,0,0);
     processedCanvas=c;result.src=c.toDataURL('image/jpeg',.96);result.hidden=false;
-    $('sdSave').disabled=false;status.textContent='Mejora local aplicada. Revisa el resultado antes de guardarlo.';
+    resultMode='quick';$('sdSave').disabled=false;status.textContent='Mejora rápida aplicada. No es IA.';
+  }
+
+  function runAi(){
+    if(!sourceImage || !Android.aiReady())return;
+    $('sdAi').disabled=true;$('sdSave').disabled=true;
+    status.textContent='Preparando fotografía para NAFNet…';
+    const c=document.createElement('canvas');c.width=sourceImage.width;c.height=sourceImage.height;
+    c.getContext('2d').drawImage(sourceImage,0,0);
+    const url=c.toDataURL('image/jpeg',.98);
+    Android.enhanceAi(url.substring(url.indexOf(',')+1),parseInt($('sdStrength').value,10));
   }
 
   $('sdToggle').onclick=()=>{const content=$('sdContent');content.hidden=!content.hidden;if(!content.hidden)loadGallery();};
   $('sdReload').onclick=loadGallery;
-  $('sdEnhance').onclick=faithfulEnhance;
-  $('sdReset').onclick=()=>{processedCanvas=null;result.hidden=true;$('sdSave').disabled=true;status.textContent='Vista original. No se ha modificado el archivo de la SD.';};
+  $('sdQuick').onclick=quickEnhance;
+  $('sdAi').onclick=runAi;
+  $('sdDownload').onclick=()=>{
+    if(confirm('Descargar el modelo NAFNet de aproximadamente 117 MB. La descarga utiliza Internet; las fotografías no se suben. ¿Continuar?')){
+      $('sdDownload').disabled=true;
+      Android.downloadAiModel();
+    }
+  };
+  $('sdStrength').oninput=()=>{$('sdStrengthValue').textContent=$('sdStrength').value+'%';};
+  $('sdReset').onclick=()=>{processedCanvas=null;resultMode='none';result.hidden=true;$('sdSave').disabled=true;status.textContent='Vista original. No se ha modificado el archivo de la SD.';};
   $('sdSave').onclick=()=>{
-    if(!processedCanvas)return;
-    const data=processedCanvas.toDataURL('image/jpeg',.96).split(',')[1];
-    const safe='mejorada_'+selectedName.replace(/[^A-Za-z0-9_.-]/g,'_');
-    const ok=window.Android?.save?.(data,safe);
-    status.textContent=ok?'Fotografía mejorada guardada en Galería/GoPro.':'No se pudo guardar la fotografía.';
+    if(resultMode==='ai'){
+      const ok=Android.saveAiResult();
+      status.textContent=ok?'Fotografía NAFNet guardada en Pictures/GoPro/Enhanced.':'No se pudo guardar la fotografía mejorada.';
+    }else if(resultMode==='quick' && processedCanvas){
+      const data=processedCanvas.toDataURL('image/jpeg',.96).split(',')[1];
+      const safe='mejorada_'+selectedName.replace(/[^A-Za-z0-9_.-]/g,'_');
+      const ok=Android.save(data,safe);
+      status.textContent=ok?'Fotografía mejorada guardada en Galería/GoPro.':'No se pudo guardar la fotografía.';
+    }
   };
 })();
