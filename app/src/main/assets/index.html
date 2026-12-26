@@ -15,7 +15,7 @@ summary{padding:10px;cursor:pointer}
 <p><b id="link">○ Sin conexión</b> <button id="conn">Conectar</button></p>
 <p id="msg" role="status">Conectando…</p>
 <img id="live" alt="Vista en vivo" hidden>
-<p hidden><button id="see">Ver cámara</button></p>
+<p><button id="see">Ver cámara</button></p>
 <div id="modes"></div><div id="subs"></div>
 <button id="shot" aria-label="Disparar"></button>
 <details><summary>Parámetros</summary><div id="sets"></div></details>
@@ -66,8 +66,8 @@ async function last(){
   const m=(await (await get('/gp/gpMediaList')).json()).media;
   return m.flatMap(d=>d.fs.filter(f=>/jpg$/i.test(f.n)).map(f=>d.d+'/'+f.n)).sort().pop();
 }
-$('see').onclick=()=>{$('live').hidden=false;$('live').src='/live?'+Date.now()};
-$('live').onerror=()=>{$('live').hidden=true;say('Sin vista en vivo. Pulsa Ver cámara.')};
+let viendo=false;
+$('see').onclick=()=>{viendo=!viendo;$('see').textContent=viendo?'Ocultar cámara':'Ver cámara';Android.live(viendo)};
 $('shot').onclick=async()=>{
   if(busy)return;busy=true;
   try{
@@ -77,7 +77,7 @@ $('shot').onclick=async()=>{
       if(f===before)throw Error();
       say('Descargando…');
       blob=await (await get('/videos/DCIM/'+f)).blob();bmp=await createImageBitmap(blob);
-      name=f.split('/').pop();show();$('edit').hidden=false;auto();say('Foto lista. Pulsa Aplicar para mejorar.');
+      name=f.split('/').pop();show();$('edit').hidden=false;auto();say('Foto lista. Pulsa Aplicar para mejorar.');if(viendo)Android.live(true);
     }else{
       await cmd('shutter?p='+(rec?0:1));rec=!rec;$('shot').className=rec?'rec':'';
       say(rec?'Capturando (pulsa para detener)':'Guardado en la cámara');
