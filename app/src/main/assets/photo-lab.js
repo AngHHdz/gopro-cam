@@ -50,7 +50,7 @@
     $('sdEnhance').disabled=$('sdSave').disabled=$('sdReset').disabled=true;
     status.textContent='Consultando archivos de la GoPro…';
     try {
-      const response=await fetch('/gpMediaList',{cache:'no-store'});
+      const response=await fetch('/gp/gpMediaList',{cache:'no-store'});
       if(!response.ok) throw new Error('HTTP '+response.status+' al consultar gpMediaList');
       const data=await response.json();
       const files=(data.media||[]).flatMap(folder=>(folder.fs||[])
