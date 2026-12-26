@@ -504,6 +504,51 @@ public class MainActivity extends Activity {
         }, "GoPro-Photo-Save").start();
     }
 
+    @JavascriptInterface public void saveEditedPhoto(String enhancedBase64, String originalBase64,
+            String name, String adjustmentsJson, boolean documentMode) {
+        new Thread(() -> {
+            File originalFile=null, enhancedFile=null, manifestFile=null;
+            try {
+                reportSaveProgress(2,"Preparando fotografía y EXIF…");
+                byte[] original=Base64.decode(originalBase64,Base64.DEFAULT);
+                byte[] enhanced=Base64.decode(enhancedBase64,Base64.DEFAULT);
+                String stamp=String.valueOf(System.currentTimeMillis());
+                originalFile=new File(getCacheDir(),"edited-source-"+stamp+".jpg");
+                enhancedFile=new File(getCacheDir(),"edited-result-"+stamp+".jpg");
+                try(OutputStream out=new FileOutputStream(originalFile)){out.write(original);}
+                try(OutputStream out=new FileOutputStream(enhancedFile)){out.write(enhanced);}
+                copyExifAndAnnotate(originalFile,enhancedFile,adjustmentsJson,documentMode);
+                String folder=documentMode?"Pictures/GoPro/Document":"Pictures/GoPro/Enhanced";
+                if(documentMode){
+                    reportSaveProgress(55,"Guardando original documental…");
+                    publishFile(originalFile,"Original_"+stamp+".jpg","image/jpeg",folder+"/Originals",false);
+                }
+                reportSaveProgress(70,"Guardando fotografía editada…");
+                String safe=name==null?"GoPro_Edited_"+stamp+".jpg":name.replaceAll("[^A-Za-z0-9_.-]","_");
+                publishFile(enhancedFile,safe,"image/jpeg",folder,false);
+                JSONObject manifest=new JSONObject();
+                manifest.put("source_sha256",sha256Bytes(original));
+                manifest.put("enhanced_sha256",sha256Bytes(enhanced));
+                manifest.put("mode",documentMode?"document":"manual-edit");
+                manifest.put("adjustments",new JSONObject(adjustmentsJson==null?"{}":adjustmentsJson));
+                manifest.put("created_at",new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX",
+                    java.util.Locale.US).format(new java.util.Date()));
+                manifestFile=new File(getCacheDir(),"edited-manifest-"+stamp+".json");
+                try(Writer w=new OutputStreamWriter(new FileOutputStream(manifestFile),"UTF-8")){w.write(manifest.toString(2));}
+                publishFile(manifestFile,"GoPro_"+stamp+"_SHA256.json","application/json",folder+"/Metadata",true);
+                reportSaveProgress(100,"Imagen, EXIF y SHA-256 guardados.");
+                runJs("window.onAiSaved && window.onAiSaved(true,"+
+                    JSONObject.quote("Foto guardada con EXIF y huellas SHA-256 en "+folder+".")+")");
+            } catch(Exception e) {
+                runJs("window.onAiSaved && window.onAiSaved(false,"+JSONObject.quote("Error al guardar: "+e.getMessage())+")");
+            } finally {
+                if(originalFile!=null)originalFile.delete();
+                if(enhancedFile!=null)enhancedFile.delete();
+                if(manifestFile!=null)manifestFile.delete();
+            }
+        },"GoPro-Edited-Save").start();
+    }
+
     @JavascriptInterface public boolean aiReady() { return new LocalAiEnhancer(this).isModelInstalled(); }
 
     @JavascriptInterface public String aiStatus() {
