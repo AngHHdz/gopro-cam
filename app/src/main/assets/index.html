@@ -193,7 +193,25 @@ function shift(a,b,w,h){
       if(e<best){best=e;bx=sx;by=sy}
     }
   }
-  return [bx,by];
+  return [bx,by,best];
+}
+function rotateFrame(frame,w,h,angle){
+  const a=document.createElement('canvas');a.width=w;a.height=h;
+  const ax=a.getContext('2d');ax.putImageData(frame,0,0);
+  const b=document.createElement('canvas');b.width=w;b.height=h;
+  const bx=b.getContext('2d');
+  bx.translate(w/2,h/2);bx.rotate(angle*Math.PI/180);bx.drawImage(a,-w/2,-h/2);
+  return bx.getImageData(0,0,w,h);
+}
+function alignFrame(ref,frame,w,h){
+  let best={score:Infinity,data:frame,shift:[0,0,Infinity],angle:0};
+  // Small-angle search corrects handheld roll before translational alignment.
+  for(let angle=-1.5;angle<=1.5001;angle+=.5){
+    const candidate=Math.abs(angle)<.001?frame:rotateFrame(frame,w,h,angle);
+    const [dx,dy,score]=shift(ref,candidate.data,w,h);
+    if(score<best.score)best={score,data:candidate,shift:[dx,dy,score],angle};
+  }
+  return best;
 }
 $('doc').onclick=async()=>{
   if(busy||rec)return;
@@ -207,8 +225,10 @@ $('doc').onclick=async()=>{
     for(let j=0;j<N;j++)for(let k=0;k<3;k++)sum[j*3+k]=ref[j*4+k];
     for(let n=2;n<=5;n++){
       say(`Toma ${n} de 5. No muevas la cámara.`);
-      const d=pixels(await createImageBitmap((await toma()).b)).data;
-      const [dx,dy]=shift(ref,d,w,h);
+      const frame=pixels(await createImageBitmap((await toma()).b));
+      const aligned=alignFrame(ref,frame,w,h), d=aligned.data.data;
+      const [dx,dy]=aligned.shift;
+      say(`Alineando toma ${n}/5 · giro ${aligned.angle.toFixed(1)}°`);
       for(let y=1;y<h-1;y++){
         const yy=y+dy;if(yy<1||yy>=h-1)continue;
         for(let x=1;x<w-1;x++){
