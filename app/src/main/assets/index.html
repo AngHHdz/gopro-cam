@@ -214,28 +214,53 @@ function alignFrame(ref,frame,w,h){
   }
   return best;
 }
+function sharpnessScore(image){
+  const w=image.width,h=image.height,p=image.data;
+  const lum=i=>.299*p[i]+.587*p[i+1]+.114*p[i+2];
+  let sum=0,n=0;
+  for(let y=2;y<h-2;y+=4)for(let x=2;x<w-2;x+=4){
+    const i=(y*w+x)*4;
+    const lap=4*lum(i)-lum(i-4)-lum(i+4)-lum(i-w*4)-lum(i+w*4);
+    sum+=lap*lap;n++;
+  }
+  return n?sum/n:0;
+}
 $('doc').onclick=async()=>{
   if(busy||rec)return;
   if(mode!==1||+st.status['44']===1)return say('Selecciona Photo > Single');
   busy=true;
   try{
-    say('Toma 1 de 5. No muevas la cámara.');
-    const first=await toma();let img=pixels(await createImageBitmap(first.b));
+    const captures=[];
+    for(let n=1;n<=5;n++){
+      say(`Toma ${n} de 5. Mantén la cámara lo más quieta posible.`);
+      const shot=await toma();
+      const bitmap=await createImageBitmap(shot.b);
+      const frame=pixels(bitmap), score=sharpnessScore(frame);
+      if(bitmap.close)bitmap.close();
+      captures.push({f:shot.f,b:shot.b,score});
+      say(`Toma ${n}/5 · nitidez medida: ${Math.round(score)}`);
+    }
+    const bestIndex=captures.reduce((best,item,i)=>item.score>captures[best].score?i:best,0);
+    const base=captures[bestIndex];
+    say(`Base seleccionada: toma ${bestIndex+1}/5 (la más nítida). Alineando las demás…`);
+    let baseBitmap=await createImageBitmap(base.b);
+    let img=pixels(baseBitmap);if(baseBitmap.close)baseBitmap.close();
     const w=img.width,h=img.height,N=w*h,ref=img.data;
     const sum=new Uint16Array(N*3),cnt=new Uint8Array(N).fill(1);
     for(let j=0;j<N;j++)for(let k=0;k<3;k++)sum[j*3+k]=ref[j*4+k];
-    for(let n=2;n<=5;n++){
-      say(`Toma ${n} de 5. No muevas la cámara.`);
-      const frame=pixels(await createImageBitmap((await toma()).b));
-      const aligned=alignFrame(ref,frame,w,h), d=aligned.data.data;
+    for(let i=0;i<captures.length;i++){
+      if(i===bestIndex)continue;
+      const shot=captures[i];
+      const bitmap=await createImageBitmap(shot.b);
+      const frame=pixels(bitmap);if(bitmap.close)bitmap.close();
+      const aligned=alignFrame(ref,frame,w,h),d=aligned.data.data;
       const [dx,dy]=aligned.shift;
-      say(`Alineando toma ${n}/5 · giro ${aligned.angle.toFixed(1)}°`);
+      say(`Alineando toma ${i+1}/5 · giro ${aligned.angle.toFixed(1)}° · desplazamiento ${dx},${dy}`);
       for(let y=1;y<h-1;y++){
         const yy=y+dy;if(yy<1||yy>=h-1)continue;
         for(let x=1;x<w-1;x++){
           const xx=x+dx;if(xx<1||xx>=w-1)continue;
           const j=y*w+x,a=j*4+1,b=(yy*w+xx)*4+1,r=w*4;
-          /* descarta lo que se movió */
           const dif=(d[b]+d[b-4]+d[b+4]+d[b-r]+d[b+r]-ref[a]-ref[a-4]-ref[a+4]-ref[a-r]-ref[a+r])/5;
           if(Math.abs(dif)>14||Math.abs(d[b]-ref[a])>40)continue;
           for(let k=0;k<3;k++)sum[j*3+k]+=d[b-1+k];
@@ -244,9 +269,9 @@ $('doc').onclick=async()=>{
       }
     }
     for(let j=0;j<N;j++)for(let k=0;k<3;k++)ref[j*4+k]=sum[j*3+k]/cnt[j];
-    blob=first.b;bmp=await createImageBitmap(img);name=first.f.split('/').pop();
+    blob=base.b;bmp=await createImageBitmap(img);name=base.f.split('/').pop();
     $('edit').hidden=false;auto();set({luz:35,wb:15,nr:0,nit:25,con:5,sat:100,temp:0});show();
-    notice('Fusión lista. Guardar mejorada la conserva.');
+    notice(`Fusión lista. Se eligió la toma ${bestIndex+1} como base y se alineó rotación y desplazamiento.`);
   }catch(e){say('Falló la fusión: '+e.message)}
   finally{busy=false;if(viendo)Android.live(true)}
 };
