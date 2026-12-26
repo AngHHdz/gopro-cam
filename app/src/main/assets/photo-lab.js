@@ -38,7 +38,9 @@
         <button id="sdReset" type="button" disabled>Ver original</button>
       </div>
       <label class="sdMuted" for="sdStrength">Intensidad de IA: <span id="sdStrengthValue">60%</span></label>
-      <input id="sdStrength" type="range" min="25" max="70" step="5" value="45">
+      <input id="sdStrength" type="range" min="25" max="70" step="5" value="60">
+      <label class="sdMuted"><input id="sdDocumentMode" type="checkbox"> Modo Documento (sin cambios de color; conserva original y SHA-256)</label>
+      <label class="sdMuted"><input id="sdFisheye" type="checkbox"> Corregir ojo de pez (experimental)</label>
       <button id="sdDownload" type="button">Descargar modelo NAFNet (117 MB)</button>
       <img id="sdResult" hidden alt="Fotografía mejorada">
       <p class="sdMuted" id="sdAiStatus">NAFNet: modelo no descargado. La descarga se hace una sola vez; las fotos nunca se envían a Internet.</p>
@@ -188,7 +190,7 @@
     const reader=new FileReader();
     reader.onload=()=>{
       const url=String(reader.result);
-      Android.enhanceAi(url.substring(url.indexOf(',')+1),parseInt($('sdStrength').value,10));
+      Android.enhanceAi(url.substring(url.indexOf(',')+1),parseInt($('sdStrength').value,10),$('sdDocumentMode').checked,$('sdFisheye').checked);
     };
     reader.onerror=()=>{status.textContent='No se pudo leer el archivo original.';$('sdAi').disabled=false;};
     reader.readAsDataURL(sourceBlob);
@@ -208,7 +210,24 @@
   $('sdReset').onclick=()=>{processedCanvas=null;resultMode='none';result.hidden=true;$('sdSave').disabled=true;status.textContent='Vista original. No se ha modificado el archivo de la SD.';};
   $('sdSave').onclick=()=>{
     if(resultMode==='ai'){
-      Android.saveAiResult();
+      if(!sourceBlob){status.textContent='No se encontró el original para copiar EXIF y calcular SHA-256.';return;}
+      $('sdSave').disabled=true;
+      const reader=new FileReader();
+      reader.onload=()=>{
+        const dataUrl=String(reader.result);
+        const adjustments={
+          engine:'NAFNet SIDD width-32',
+          strength_percent:parseInt($('sdStrength').value,10),
+          document_mode:$('sdDocumentMode').checked,
+          fisheye_correction:$('sdFisheye').checked,
+          local_processing:true,
+          generated_objects:false,
+          face_restoration:false
+        };
+        Android.saveAiResult(dataUrl.substring(dataUrl.indexOf(',')+1),JSON.stringify(adjustments),$('sdDocumentMode').checked);
+      };
+      reader.onerror=()=>{$('sdSave').disabled=false;status.textContent='No se pudo leer el original para preservar EXIF.';};
+      reader.readAsDataURL(sourceBlob);
     }else if(resultMode==='quick' && processedCanvas){
       const data=processedCanvas.toDataURL('image/jpeg',.96).split(',')[1];
       const safe='mejorada_'+selectedName.replace(/[^A-Za-z0-9_.-]/g,'_');
