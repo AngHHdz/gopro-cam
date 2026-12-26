@@ -50,9 +50,13 @@
     $('sdEnhance').disabled=$('sdSave').disabled=$('sdReset').disabled=true;
     status.textContent='Consultando archivos de la GoPro…';
     try {
-      const response=await fetch('/gp/gpMediaList',{cache:'no-store'});
-      if(!response.ok) throw new Error('HTTP '+response.status+' al consultar gpMediaList');
-      const data=await response.json();
+      // La lista se consulta desde Java directamente al servidor multimedia :8080.
+      // Así evitamos que WebView o el proxy local alteren la ruta o el puerto.
+      if (!window.Android || typeof Android.mediaList !== 'function')
+        throw new Error('El puente Android.mediaList no está disponible. Reinstala la APK actualizada.');
+      const raw = Android.mediaList();
+      const data = JSON.parse(raw);
+      if (data.error) throw new Error(data.error + (data.hint ? ' ' + data.hint : ''));
       const files=(data.media||[]).flatMap(folder=>(folder.fs||[])
         .filter(file=>{const n=(file.n||'').toLowerCase();return n.endsWith('.jpg')||n.endsWith('.jpeg');})
         .map(file=>({path:folder.d+'/'+file.n,name:file.n})))
