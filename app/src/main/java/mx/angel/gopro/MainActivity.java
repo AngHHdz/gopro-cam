@@ -26,7 +26,7 @@ public class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 if (!HOST.equals(u.getHost())) return null;
-                String path = u.getEncodedPath();
+                String path = u.getEncodedPath() + (u.getEncodedQuery() == null ? "" : "?" + u.getEncodedQuery());
                 try {
                     if (path.equals("/")) return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"));
                     int[] ports = path.startsWith("/gp/gpControl") ? new int[]{80} : new int[]{8080, 80};
