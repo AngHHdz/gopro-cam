@@ -365,62 +365,143 @@ public class MainActivity extends Activity {
             JSONObject.quote(message) + ")");
     }
 
-    @JavascriptInterface public void saveAiResult() {
+    private String sha256Bytes(byte[] bytes) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        byte[] hash = digest.digest(bytes);
+        StringBuilder out = new StringBuilder();
+        for (byte b : hash) out.append(String.format(java.util.Locale.US, "%02x", b & 255));
+        return out.toString();
+    }
+
+    private void copyExifAndAnnotate(File original, File enhanced, String adjustments, boolean documentMode) {
+        try {
+            ExifInterface src = new ExifInterface(original.getAbsolutePath());
+            ExifInterface dst = new ExifInterface(enhanced.getAbsolutePath());
+            String[] tags = new String[] {
+                "Make","Model","Software","DateTime","DateTimeOriginal","DateTimeDigitized",
+                "SubSecTime","SubSecTimeOriginal","SubSecTimeDigitized","OffsetTime",
+                "ExposureTime","FNumber","ExposureProgram","ISOSpeedRatings","PhotographicSensitivity",
+                "ShutterSpeedValue","ApertureValue","BrightnessValue","ExposureBiasValue",
+                "MaxApertureValue","SubjectDistance","MeteringMode","LightSource","Flash",
+                "FocalLength","FocalLengthIn35mmFilm","WhiteBalance","DigitalZoomRatio",
+                "SceneCaptureType","Contrast","Saturation","Sharpness","Orientation",
+                "ImageWidth","ImageLength","PixelXDimension","PixelYDimension",
+                "GPSLatitude","GPSLatitudeRef","GPSLongitude","GPSLongitudeRef",
+                "GPSAltitude","GPSAltitudeRef","GPSTimeStamp","GPSDateStamp",
+                "GPSProcessingMethod","GPSAreaInformation","Artist","Copyright",
+                "ImageDescription","UserComment"
+            };
+            for (String tag : tags) {
+                String value = src.getAttribute(tag);
+                if (value != null) dst.setAttribute(tag, value);
+            }
+            dst.setAttribute("Software", "GoPro Cam / NAFNet local");
+            dst.setAttribute("ImageDescription",
+                documentMode ? "GoPro Cam Documento: procesamiento conservador; color original preservado."
+                             : "GoPro Cam: mejora local NAFNet; sin generacion de objetos.");
+            dst.setAttribute("UserComment", "GoPro Cam adjustments: " + adjustments);
+            dst.saveAttributes();
+        } catch (Exception e) {
+            android.util.Log.w("GoProCam", "No se pudieron copiar todos los EXIF", e);
+        }
+    }
+
+    private Uri publishFile(File source, String name, String mime, String relativePath, boolean genericFile)
+            throws Exception {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
+        Uri collection = genericFile
+            ? MediaStore.Files.getContentUri("external")
+            : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+        Uri uri = getContentResolver().insert(collection, values);
+        if (uri == null) throw new IOException("No se pudo crear " + name);
+        try (InputStream in = new BufferedInputStream(new FileInputStream(source));
+             OutputStream out = new BufferedOutputStream(getContentResolver().openOutputStream(uri))) {
+            if (out == null) throw new IOException("No se pudo abrir destino " + name);
+            byte[] buffer = new byte[128 * 1024];
+            for (int n; (n = in.read(buffer)) != -1;) out.write(buffer, 0, n);
+            out.flush();
+        } catch (Exception e) {
+            getContentResolver().delete(uri, null, null);
+            throw e;
+        }
+        return uri;
+    }
+
+    @JavascriptInterface public void saveAiResult(String originalBase64, String adjustmentsJson, boolean documentMode) {
         final Bitmap bitmap = pendingAiBitmap;
         new Thread(() -> {
-            if (bitmap == null || bitmap.isRecycled()) {
-                runJs("window.onAiSaved && window.onAiSaved(false,'No hay una mejora para guardar.')");
-                return;
-            }
-            File temp = new File(getCacheDir(), "gopro-ai-save-" + System.currentTimeMillis() + ".jpg");
-            Uri uri = null;
+            File originalFile = null, enhancedFile = null, jsonFile = null;
             try {
+                if (bitmap == null || bitmap.isRecycled()) throw new IOException("No hay una mejora para guardar.");
                 runJs("window.onAiSaveStart && window.onAiSaveStart()");
-                reportSaveProgress(0, "Codificando JPEG de alta calidad…");
-                try (OutputStream encoded = new BufferedOutputStream(new FileOutputStream(temp))) {
-                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 97, encoded))
+                reportSaveProgress(2, "Preparando original y metadatos EXIF…");
+                byte[] originalBytes = Base64.decode(originalBase64, Base64.DEFAULT);
+                originalFile = new File(getCacheDir(), "source-" + System.currentTimeMillis() + ".jpg");
+                try (OutputStream out = new BufferedOutputStream(new FileOutputStream(originalFile))) {
+                    out.write(originalBytes);
+                }
+                enhancedFile = new File(getCacheDir(), "enhanced-" + System.currentTimeMillis() + ".jpg");
+                reportSaveProgress(12, "Codificando imagen mejorada…");
+                try (OutputStream out = new BufferedOutputStream(new FileOutputStream(enhancedFile))) {
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 97, out))
                         throw new IOException("No se pudo codificar la fotografía.");
-                    encoded.flush();
                 }
-                long total = temp.length();
-                if (total <= 0) throw new IOException("El archivo temporal quedó vacío.");
-
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Images.Media.DISPLAY_NAME,
-                    "GoPro_NAFNet_" + System.currentTimeMillis() + ".jpg");
-                values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-                values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GoPro/Enhanced");
-                uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-                if (uri == null) throw new IOException("No se pudo crear el archivo en Galería.");
-
-                reportSaveProgress(0, "Guardando en Galería/GoPro/Enhanced…");
-                try (InputStream in = new BufferedInputStream(new FileInputStream(temp));
-                     OutputStream out = new BufferedOutputStream(getContentResolver().openOutputStream(uri))) {
-                    if (out == null) throw new IOException("No se pudo abrir el destino de guardado.");
-                    byte[] buffer = new byte[256 * 1024];
-                    long copied = 0;
-                    int last = -1;
-                    for (int n; (n = in.read(buffer)) != -1;) {
-                        out.write(buffer, 0, n);
-                        copied += n;
-                        int pct = (int)Math.min(99, copied * 100L / total);
-                        if (pct != last) {
-                            last = pct;
-                            reportSaveProgress(pct, "Guardando fotografía: " + pct + "%");
-                        }
-                    }
-                    out.flush();
+                String adjustments = adjustmentsJson == null ? "{}" : adjustmentsJson;
+                copyExifAndAnnotate(originalFile, enhancedFile, adjustments, documentMode);
+                reportSaveProgress(55, "Copiando EXIF y generando huellas SHA-256…");
+                String originalHash = sha256Bytes(originalBytes);
+                String enhancedHash;
+                try (InputStream in = new FileInputStream(enhancedFile)) {
+                    MessageDigest md = MessageDigest.getInstance("SHA-256");
+                    byte[] b = new byte[128 * 1024];
+                    for (int n; (n = in.read(b)) != -1;) md.update(b, 0, n);
+                    StringBuilder h = new StringBuilder();
+                    for (byte v : md.digest()) h.append(String.format(java.util.Locale.US, "%02x", v & 255));
+                    enhancedHash = h.toString();
                 }
-                reportSaveProgress(100, "Fotografía guardada correctamente.");
-                runJs("window.onAiSaved && window.onAiSaved(true,'Fotografía guardada en Pictures/GoPro/Enhanced.')");
+
+                String folder = documentMode ? "Pictures/GoPro/Document" : "Pictures/GoPro/Enhanced";
+                String stamp = String.valueOf(System.currentTimeMillis());
+                if (documentMode) {
+                    reportSaveProgress(62, "Guardando original documental…");
+                    publishFile(originalFile, "Original_" + stamp + ".jpg", "image/jpeg", folder + "/Originals", false);
+                }
+                reportSaveProgress(72, "Guardando fotografía mejorada…");
+                publishFile(enhancedFile, "GoPro_" + (documentMode ? "Document_" : "NAFNet_") + stamp + ".jpg",
+                    "image/jpeg", folder, false);
+
+                JSONObject manifest = new JSONObject();
+                manifest.put("source_sha256", originalHash);
+                manifest.put("enhanced_sha256", enhancedHash);
+                manifest.put("source_file", "SD original (sin modificar)");
+                manifest.put("created_at", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX",
+                    java.util.Locale.US).format(new java.util.Date()));
+                manifest.put("mode", documentMode ? "document" : "faithful-enhancement");
+                manifest.put("adjustments", new JSONObject(adjustments));
+                jsonFile = new File(getCacheDir(), "manifest-" + stamp + ".json");
+                try (Writer writer = new OutputStreamWriter(new FileOutputStream(jsonFile), "UTF-8")) {
+                    writer.write(manifest.toString(2));
+                }
+                reportSaveProgress(90, "Guardando manifiesto y huellas SHA-256…");
+                publishFile(jsonFile, "GoPro_" + stamp + "_SHA256.json", "application/json",
+                    folder + "/Metadata", true);
+                reportSaveProgress(100, "Imagen, metadatos y huellas guardados.");
+                runJs("window.onAiSaved && window.onAiSaved(true," +
+                    JSONObject.quote(documentMode
+                        ? "Modo Documento: original, copia mejorada, EXIF y SHA-256 guardados en Pictures/GoPro/Document."
+                        : "Fotografía mejorada con EXIF y manifiesto SHA-256 guardados en Pictures/GoPro/Enhanced.") + ")");
             } catch (Exception e) {
-                if (uri != null) getContentResolver().delete(uri, null, null);
                 runJs("window.onAiSaved && window.onAiSaved(false," +
                     JSONObject.quote("Error al guardar: " + e.getMessage()) + ")");
             } finally {
-                if (temp.exists()) temp.delete();
+                if (originalFile != null) originalFile.delete();
+                if (enhancedFile != null) enhancedFile.delete();
+                if (jsonFile != null) jsonFile.delete();
             }
-        }, "NAFNet-Save").start();
+        }, "GoPro-Photo-Save").start();
     }
 
     @JavascriptInterface public boolean aiReady() { return new LocalAiEnhancer(this).isModelInstalled(); }
