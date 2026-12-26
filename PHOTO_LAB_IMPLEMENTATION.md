@@ -39,3 +39,15 @@ La inferencia usa ONNX Runtime Android CPU. El primer uso puede tardar, especial
 ## Nube opcional
 
 No hay proveedor de nube habilitado. La implementación actual es local tras la descarga inicial del modelo. No contiene API keys ni sube fotografías.
+
+## Optimizaciones de v1.3
+
+- La sesión ONNX se conserva en memoria durante la vida del proceso; no se vuelve a cargar el modelo para cada foto.
+- Se verifica SHA-256 una vez por proceso, no en cada imagen.
+- Los bloques 512×512 se combinan mediante límites calculados a partir del solapamiento para evitar huecos y sobreescrituras.
+- La entrada IA usa el JPEG original descargado de la cámara, sin una recompresión intermedia desde Canvas.
+- La interfaz muestra avance porcentual durante descarga y procesamiento.
+- El guardado corre en un hilo de trabajo y muestra estado indeterminado mientras MediaStore codifica/escribe el JPEG.
+- La exposición se adapta a la mediana de luminancia de la imagen con una curva suave que protege las altas luces.
+- Se aplica realce de borde limitado sobre píxeles existentes; no se crean objetos ni texturas.
+- La vista previa se reduce para la interfaz; el archivo guardado conserva la resolución procesada original.
