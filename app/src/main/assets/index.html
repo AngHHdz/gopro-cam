@@ -182,7 +182,7 @@ function pixels(img){
   const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0);return x.getImageData(0,0,c.width,c.height);
 }
 function shift(a,b,w,h){
-  let bx=0,by=0;
+  let bx=0,by=0,finalScore=Infinity;
   for(const [step,range,grid] of [[8,8,24],[2,4,32],[1,2,32]]){
     let best=1e18,cx=bx,cy=by;
     for(let dy=-range;dy<=range;dy++)for(let dx=-range;dx<=range;dx++){
@@ -192,8 +192,9 @@ function shift(a,b,w,h){
       }
       if(e<best){best=e;bx=sx;by=sy}
     }
+    finalScore=best;
   }
-  return [bx,by,best];
+  return [bx,by,finalScore];
 }
 function rotateFrame(frame,w,h,angle){
   const a=document.createElement('canvas');a.width=w;a.height=h;
