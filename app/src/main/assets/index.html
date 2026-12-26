@@ -1,0 +1,168 @@
+<!doctype html><html lang="es"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Cámara GoPro</title>
+<style>
+:root{color-scheme:dark;--bg:#12202b;--fg:#eef4f6;--line:#35505f;--go:#19b5d8;--rec:#e8483f}
+body{margin:auto;max-width:520px;padding:12px;background:var(--bg);color:var(--fg);font:16px system-ui;text-align:center}
+button,select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:3px}
+button[aria-pressed=true]{background:var(--go);color:var(--bg)}
+#shot{width:84px;height:84px;border-radius:50%;border:6px solid var(--fg);background:var(--go);margin:12px}
+#shot.rec{background:var(--rec);border-radius:24px}
+#live,canvas{width:100%;border-radius:8px}
+label{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left}
+label select,label input{width:55%}
+summary{padding:10px;cursor:pointer}
+</style>
+<p id="msg" role="status">Conectando…</p>
+<img id="live" alt="Vista en vivo" hidden>
+<p hidden><button id="see">Ver cámara</button></p>
+<div id="modes"></div><div id="subs"></div>
+<button id="shot" aria-label="Disparar"></button>
+<details><summary>Parámetros</summary><div id="sets"></div></details>
+<section id="edit" hidden>
+<canvas id="c"></canvas>
+<div id="presets"></div><div id="sliders"></div>
+<button id="apply">Aplicar</button><button id="orig">Ver original</button><button id="save">Guardar mejorada</button><button id="saveo">Guardar original</button>
+</section>
+<script>
+const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t, wait=ms=>new Promise(r=>setTimeout(r,ms));
+const get=async p=>{const r=await fetch(p,{cache:'no-store'});if(!r.ok)throw Error();return r};
+const G='/gp/gpControl', cmd=p=>get(G+'/command/'+p);
+let info,st,mode=1,view=1,rec=false,busy=false,blob,bmp,name='foto.jpg';
+
+function button(box,text,on,fn){const b=document.createElement('button');b.textContent=text;b.setAttribute('aria-pressed',on);b.onclick=fn;$(box).append(b)}
+async function refresh(){
+  st=await (await get(G+'/status')).json();
+  mode=+st.status['43'];
+  if(!info){info=await (await get(G)).json();view=mode}
+  draw();
+}
+function draw(){
+  ['modes','subs','sets'].forEach(i=>$(i).replaceChildren());
+  for(const m of info.modes) button('modes',m.display_name,m.value===view,()=>act(async()=>{
+    if(m.value<3){await cmd('mode?p='+m.value);await wait(500)}
+    view=m.value}));
+  const m=info.modes.find(m=>m.value===view);if(!m)return;
+  for(const s of m.settings){
+    const isSub=/current_sub_?mode/.test(s.path_segment);
+    if(isSub){for(const o of s.options) button('subs',o.display_name,+st.status['44']===o.value,
+      ()=>act(()=>cmd(`sub_mode?mode=${m.value}&sub_mode=${o.value}`)));continue}
+    const l=document.createElement('label'),sel=document.createElement('select');
+    l.append(s.display_name,sel);
+    for(const o of s.options||[]) sel.add(new Option(o.display_name,o.value));
+    sel.value=st.settings[s.id];
+    sel.onchange=()=>act(()=>get(`${G}/setting/${s.id}/${sel.value}`));
+    $('sets').append(l);
+  }
+}
+async function act(fn){
+  if(busy||rec)return say('Espera o detén la grabación');
+  busy=true;
+  try{await fn();await wait(300);await refresh();say('Listo')}
+  catch{say('La cámara rechazó el cambio (combinación no compatible)');await refresh().catch(()=>{})}
+  finally{busy=false}
+}
+async function last(){
+  const m=(await (await get('/gp/gpMediaList')).json()).media;
+  return m.flatMap(d=>d.fs.filter(f=>/jpg$/i.test(f.n)).map(f=>d.d+'/'+f.n)).sort().pop();
+}
+$('see').onclick=()=>{$('live').hidden=false;$('live').src='/live?'+Date.now()};
+$('live').onerror=()=>{$('live').hidden=true;say('Sin vista en vivo. Pulsa Ver cámara.')};
+$('shot').onclick=async()=>{
+  if(busy)return;busy=true;
+  try{
+    if(mode===1&&+st.status['44']!==1){
+      say('Tomando foto…');const before=await last();await cmd('shutter?p=1');
+      let f=before;for(let i=0;i<30&&f===before;i++){await wait(1000);f=await last().catch(()=>before)}
+      if(f===before)throw Error();
+      say('Descargando…');
+      blob=await (await get('/videos/DCIM/'+f)).blob();bmp=await createImageBitmap(blob);
+      name=f.split('/').pop();show();$('edit').hidden=false;auto();say('Foto lista. Pulsa Aplicar para mejorar.');
+    }else{
+      await cmd('shutter?p='+(rec?0:1));rec=!rec;$('shot').className=rec?'rec':'';
+      say(rec?'Capturando (pulsa para detener)':'Guardado en la cámara');
+    }
+  }catch{say('Falló. Revisa la conexión y la SD.')}
+  finally{busy=false}
+};
+
+/* Mejora de foto */
+const names={luz:'Luz',wb:'Balance de blancos',nr:'Reducir ruido',nit:'Nitidez',con:'Contraste',sat:'Color',temp:'Temperatura'};
+const v={};
+for(const k in names){
+  const l=document.createElement('label'),r=document.createElement('input');
+  r.type='range';r.id=k;r.min=k==='temp'?-50:0;r.max=k==='sat'?200:100;
+  l.append(names[k],r);$('sliders').append(l);
+}
+const set=o=>{for(const k in o)$(k).value=o[k]};
+const presets={Natural:{con:10,sat:105,temp:0},Vívido:{con:30,sat:135,temp:0},Cálido:{con:15,sat:110,temp:25},
+  Frío:{con:15,sat:105,temp:-25},Cine:{con:35,sat:80,temp:10},'B/N':{con:30,sat:0,temp:0}};
+for(const k in presets) button('presets',k,false,()=>{set(presets[k]);apply()});
+button('presets','Auto',false,()=>{auto();apply()});
+let noise=4;
+function show(){const c=$('c');c.width=bmp.width;c.height=bmp.height;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(bmp,0,0);return x}
+function auto(){
+  const w=bmp.width,h=bmp.height,p=show().getImageData(0,0,w,h).data,d=[];
+  let sum=0,n=0;const L=i=>(p[i]*3+p[i+1]*6+p[i+2])/10;
+  for(let y=1;y<h-1;y+=13)for(let x=1;x<w-1;x+=13){
+    const i=(y*w+x)*4;sum+=L(i);n++;
+    d.push(Math.abs(L(i)-(L(i-4)+L(i+4)+L(i-w*4)+L(i+w*4))/4));
+  }
+  d.sort((a,b)=>a-b);noise=Math.max(2,d[d.length>>1]*1.5);
+  const dark=sum/n<90;
+  set({luz:dark?90:60,wb:40,nr:Math.min(90,Math.round(noise*12+(dark?20:0))),nit:noise>6?30:50,con:10,sat:108,temp:0});
+}
+function apply(){
+  say('Procesando…');setTimeout(()=>{process();say('Mejora aplicada')},50);
+}
+function process(){
+  for(const k in names)v[k]=+$(k).value;
+  const c=$('c'),x=show(),w=c.width,h=c.height,N=w*h,img=x.getImageData(0,0,w,h),p=img.data;
+  const avg=[0,0,0],hist=new Array(256).fill(0);
+  for(let i=0;i<p.length;i+=4){for(let k=0;k<3;k++)avg[k]+=p[i+k];hist[(p[i]*3+p[i+1]*6+p[i+2])/10|0]++}
+  const gray=(avg[0]+avg[1]+avg[2])/3;
+  const gain=avg.map(a=>1+(Math.min(1.15,Math.max(.85,gray/(a||1)))-1)*v.wb/100);
+  gain[0]*=1+v.temp/400;gain[2]*=1-v.temp/400;
+  let lo=0,hi=255,s=0;while((s+=hist[lo])<N*.003)lo++;s=0;while((s+=hist[hi])<N*.003)hi--;
+  lo*=v.luz/100;hi=255-(255-hi)*v.luz/100;
+  let mean=0;hist.forEach((q,i)=>mean+=q*Math.min(1,Math.max(0,(i-lo)/(hi-lo||1))));mean/=N;
+  const g=1+(Math.min(1.15,Math.max(.6,Math.log(.45)/Math.log(mean||.45)))-1)*v.luz/100;
+  const tone=Uint8ClampedArray.from({length:256},(_,i)=>{
+    let t=Math.min(1,Math.max(0,(i-lo)/(hi-lo||1)))**g;
+    t+=(t*t*(3-2*t)-t)*v.con/100;return t*255});
+  const Y=new Uint8ClampedArray(N),U=new Uint8ClampedArray(N),V=new Uint8ClampedArray(N);
+  for(let j=0,i=0;j<N;j++,i+=4){
+    const r=p[i]*gain[0],gr=p[i+1]*gain[1],b=p[i+2]*gain[2],y=.299*r+.587*gr+.114*b;
+    Y[j]=y;U[j]=128+(b-y)*.564;V[j]=128+(r-y)*.713;
+  }
+  /* ruido de color: desenfoque separable */
+  if(v.nr)for(const C of [U,V])for(const step of [1,w]){
+    const src=C.slice();
+    for(let j=2*step;j<N-2*step;j++)C[j]=(src[j-2*step]+src[j-step]+src[j]+src[j+step]+src[j+2*step])/5;
+  }
+  /* ruido de luz: promedia solo vecinos parecidos, respeta bordes */
+  const T=noise*v.nr/25,D=T?new Uint8ClampedArray(Y):Y,o=[-w-1,-w,-w+1,-1,1,w-1,w,w+1];
+  if(T)for(let j=w+1;j<N-w-1;j++){
+    let a=Y[j],q=1;
+    for(let k=0;k<8;k++){const z=Y[j+o[k]],f=1-Math.abs(z-Y[j])/(T*2);if(f>0){a+=z*f;q+=f}}
+    D[j]=a/q;
+  }
+  const amt=v.nit/60,sat=v.sat/100;
+  for(let j=0,i=0;j<N;j++,i+=4){
+    let y=D[j];
+    if(amt&&j>w&&j<N-w-1){
+      const det=y-(D[j-1]+D[j+1]+D[j-w]+D[j+w])/4;
+      if(Math.abs(det)>noise*.4)y+=Math.max(-25,Math.min(25,det*amt));
+    }
+    y=Math.max(0,Math.min(255,y));
+    const t=tone[y|0],cb=(U[j]-128)*sat,cr=(V[j]-128)*sat;
+    p[i]=t+1.403*cr;p[i+1]=t-.344*cb-.714*cr;p[i+2]=t+1.773*cb;
+  }
+  x.putImageData(img,0,0);
+}
+const download=(b,n)=>{const f=new FileReader();f.onload=()=>say(Android.save(f.result.split(',')[1],n)?'Guardada en Galería/GoPro':'No se pudo guardar');f.readAsDataURL(b)};
+$('apply').onclick=apply;
+$('orig').onclick=()=>{show();say('Original')};
+$('save').onclick=()=>$('c').toBlob(b=>download(b,'mejorada_'+name),'image/jpeg',.97);
+$('saveo').onclick=()=>download(blob,name);
+refresh().then(()=>say('Lista')).catch(()=>say('Sin respuesta. Revisa el Wi-Fi de la GoPro y recarga.'));
+</script></html>
