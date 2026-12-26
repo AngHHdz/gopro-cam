@@ -37,8 +37,8 @@
         <button id="sdSave" type="button" disabled>Guardar mejorada</button>
         <button id="sdReset" type="button" disabled>Ver original</button>
       </div>
-      <label class="sdMuted" for="sdStrength">Intensidad de IA: <span id="sdStrengthValue">45%</span></label>
-      <input id="sdStrength" type="range" min="25" max="65" step="5" value="45">
+      <label class="sdMuted" for="sdStrength">Intensidad de IA: <span id="sdStrengthValue">60%</span></label>
+      <input id="sdStrength" type="range" min="25" max="70" step="5" value="45">
       <button id="sdDownload" type="button">Descargar modelo NAFNet (117 MB)</button>
       <img id="sdResult" hidden alt="Fotografía mejorada">
       <p class="sdMuted" id="sdAiStatus">NAFNet: modelo no descargado. La descarga se hace una sola vez; las fotos nunca se envían a Internet.</p>
@@ -100,6 +100,7 @@
     $('sdProgress').value=100;
     $('sdProgressText').textContent='Procesamiento terminado.';
   };
+  window.onAiSaveProgress = (percent,message) => showProgress(percent,message,false);
   window.onAiSaveStart = () => {
     $('sdSave').disabled=true;
     showProgress(0,'Guardando fotografía en Galería/GoPro/Enhanced…',true);
