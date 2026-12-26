@@ -148,7 +148,7 @@ public final class LocalAiEnhancer {
         }
     }
 
-    public Bitmap enhance(Bitmap source, int strengthPercent, Progress progress) throws Exception {
+    public Bitmap enhance(Bitmap source, int strengthPercent, boolean documentMode, Progress progress) throws Exception {
         OrtSession session = ensureSession(progress);
         int width = source.getWidth(), height = source.getHeight();
         int[] original = new int[width * height];
@@ -201,11 +201,32 @@ public final class LocalAiEnhancer {
                             int oi = gy * width + gx;
                             int old = original[oi];
                             int or = (old >> 16) & 255, og = (old >> 8) & 255, ob = old & 255;
-                            float blend = Math.max(0.25f, Math.min(0.70f, strengthPercent / 100.0f));
-                            denoised[oi] = Color.rgb(
-                                clamp8(or + (r * 255 - or) * blend),
-                                clamp8(og + (g * 255 - og) * blend),
-                                clamp8(ob + (b * 255 - ob) * blend));
+                            // Blend primarily luminance. Chroma is kept close to the source and
+                            // reduced only in smooth areas, preventing colored halos at object edges.
+                            float rr=or, gg=og, bb=ob;
+                            float srcY=.299f*rr+.587f*gg+.114f*bb;
+                            float aiY=.299f*(r*255)+.587f*(g*255)+.114f*(b*255);
+                            float srcCb=128f-.168736f*rr-.331264f*gg+.5f*bb;
+                            float srcCr=128f+.5f*rr-.418688f*gg-.081312f*bb;
+                            float aiCb=128f-.168736f*(r*255)-.331264f*(g*255)+.5f*(b*255);
+                            float aiCr=128f+.5f*(r*255)-.418688f*(g*255)-.081312f*(b*255);
+                            float blend=documentMode
+                                ? Math.min(0.30f, Math.max(0.15f, strengthPercent/100.0f*.40f))
+                                : Math.max(0.25f, Math.min(0.70f, strengthPercent/100.0f));
+                            float edgeProtect=1.0f;
+                            if(gx>0 && gx<width-1 && gy>0 && gy<height-1) {
+                                float gxEdge=Math.abs(luma(original[oi-1])-luma(original[oi+1]));
+                                float gyEdge=Math.abs(luma(original[oi-width])-luma(original[oi+width]));
+                                edgeProtect=clamp(1.0f-Math.max(gxEdge,gyEdge)*5.0f);
+                            }
+                            float chromaBlend=documentMode ? 0f : blend*.16f*edgeProtect;
+                            float yy=srcY+(aiY-srcY)*blend;
+                            float cb=srcCb+(aiCb-srcCb)*chromaBlend;
+                            float cr=srcCr+(aiCr-srcCr)*chromaBlend;
+                            denoised[oi]=Color.rgb(
+                                clamp8(yy+1.402f*(cr-128f)),
+                                clamp8(yy-.344136f*(cb-128f)-.714136f*(cr-128f)),
+                                clamp8(yy+1.772f*(cb-128f)));
                         }
                     }
                 }
@@ -215,54 +236,60 @@ public final class LocalAiEnhancer {
             }
         }
 
-        // Adaptive exposure based on the median luminance, with a soft highlight shoulder.
-        // It raises dark midtones without simply multiplying every channel and clipping the window.
-        int[] histogram = new int[256];
-        for (int p : denoised) {
-            int y = (int)(0.2126f * ((p >> 16) & 255) +
-                          0.7152f * ((p >> 8) & 255) + 0.0722f * (p & 255));
-            histogram[Math.max(0, Math.min(255, y))]++;
+        // Spatially adaptive shadow lift: a coarse illumination map boosts dark
+        // regions while protecting bright windows and highlights in other parts.
+        int gridSize=64, gridW=(width+gridSize-1)/gridSize, gridH=(height+gridSize-1)/gridSize;
+        float[] illumination=new float[gridW*gridH];
+        int[] counts=new int[gridW*gridH];
+        for(int y=0;y<height;y+=2) for(int x=0;x<width;x+=2) {
+            int p=denoised[y*width+x], gi=(y/gridSize)*gridW+(x/gridSize);
+            illumination[gi]+=luma(p); counts[gi]++;
         }
-        int half = denoised.length / 2, count = 0, median = 0;
-        for (; median < 256; median++) { count += histogram[median]; if (count >= half) break; }
-        float yMedian = Math.max(0.015f, median / 255.0f);
-        float targetMedian = 0.205f;
-        float gain = targetMedian * (1.0f - yMedian) /
-            (yMedian * (1.0f - targetMedian));
-        gain = Math.max(1.0f, Math.min(3.0f, gain));
+        for(int i=0;i<illumination.length;i++) illumination[i]=counts[i]>0?illumination[i]/counts[i]:.5f;
 
-        // Reutiliza el buffer de la foto original como destino para ahorrar ~4 bytes/píxel.
-        // La imagen original ya no se necesita una vez terminada la inferencia neuronal.
-        for (int y = 0; y < height; y++) {
-            int row = y * width;
-            for (int x = 0; x < width; x++) {
-                int idx = row + x, p = denoised[idx];
-                float r = ((p >> 16) & 255) / 255.0f;
-                float g = ((p >> 8) & 255) / 255.0f;
-                float b = (p & 255) / 255.0f;
-                float lum = 0.2126f*r + 0.7152f*g + 0.0722f*b;
-                float exposed = (gain * lum) / (1.0f + (gain - 1.0f) * lum);
-                float ratio = lum > 0.0005f ? exposed / lum : 1.0f;
-                r = clamp(r * ratio); g = clamp(g * ratio); b = clamp(b * ratio);
+        // Gentle global exposure target, then locally attenuated in bright regions.
+        float gain=1.0f;
+        if(!documentMode) {
+            long[] hist=new long[256];
+            for(int p:denoised) hist[Math.max(0,Math.min(255,Math.round(luma(p)*255f)))]++;
+            long half=denoised.length/2, accum=0; int median=0;
+            for(;median<256;median++){accum+=hist[median];if(accum>=half)break;}
+            float med=Math.max(.015f,median/255f);
+            gain=Math.max(1.0f,Math.min(2.4f,(.19f*(1f-med))/(med*(1f-.19f))));
+        }
 
-                // Subtle edge recovery from existing pixels only; no synthetic texture.
-                if (x > 0 && x < width - 1 && y > 0 && y < height - 1) {
-                    float center = lum;
-                    float neighbours = 0;
-                    neighbours += luma(denoised[idx - 1]);
-                    neighbours += luma(denoised[idx + 1]);
-                    neighbours += luma(denoised[idx - width]);
-                    neighbours += luma(denoised[idx + width]);
-                    float edge = center - neighbours * 0.25f;
-                    if (Math.abs(edge) > 0.010f) {
-                        float sharpen = Math.max(-0.040f, Math.min(0.040f, edge * 0.28f));
-                        r = clamp(r + sharpen); g = clamp(g + sharpen); b = clamp(b + sharpen);
+        for(int y=0;y<height;y++) {
+            int row=y*width, gy=Math.min(gridH-1,y/gridSize);
+            for(int x=0;x<width;x++) {
+                int idx=row+x,p=denoised[idx];
+                float rr=((p>>16)&255)/255f, gg=((p>>8)&255)/255f, bb=(p&255)/255f;
+                float lum=.299f*rr+.587f*gg+.114f*bb;
+                if(!documentMode) {
+                    float local=illumination[gy*gridW+Math.min(gridW-1,x/gridSize)];
+                    float shadowWeight=clamp((.58f-local)/.58f);
+                    float highlightProtect=clamp((.96f-lum)/.30f);
+                    float localGain=1f+(gain-1f)*shadowWeight*highlightProtect;
+                    float exposed=(localGain*lum)/(1f+(localGain-1f)*lum);
+                    float ratio=lum>.0005f?exposed/lum:1f;
+                    lum=exposed;
+                    rr=clamp(rr*ratio);gg=clamp(gg*ratio);bb=clamp(bb*ratio);
+
+                    // Conservative luma-only sharpening; chroma remains untouched.
+                    if(x>0&&x<width-1&&y>0&&y<height-1) {
+                        float edge=(luma(denoised[idx])-(
+                            luma(denoised[idx-1])+luma(denoised[idx+1])+
+                            luma(denoised[idx-width])+luma(denoised[idx+width]))*.25f);
+                        if(Math.abs(edge)>.012f) lum=clamp(lum+Math.max(-.025f,Math.min(.025f,edge*.18f)));
                     }
+                    float oldY=.299f*rr+.587f*gg+.114f*bb;
+                    float delta=lum-oldY;
+                    rr=clamp(rr+delta);gg=clamp(gg+delta);bb=clamp(bb+delta);
                 }
-                original[idx] = Color.rgb(clamp8(r*255), clamp8(g*255), clamp8(b*255));
+                original[idx]=Color.rgb(clamp8(rr*255f),clamp8(gg*255f),clamp8(bb*255f));
             }
-            if ((y & 127) == 0) progress.update(85 + (y * 15 / height),
-                "Ajustando sombras y detalle: " + (85 + y * 15 / height) + "%");
+            if((y&127)==0) progress.update(85+(y*15/height),
+                documentMode ? "Documento: reducción conservadora de ruido " +(85+y*15/height)+"%"
+                             : "Sombras locales y detalle: "+(85+y*15/height)+"%");
         }
         Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         result.setPixels(original, 0, width, 0, 0, width, height);
