@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
     volatile int gen;
     volatile DatagramSocket udp;
     final ByteArrayOutputStream frame = new ByteArrayOutputStream();
-    int videoPid = -1;
+    int videoPid = -1, shown;
     boolean started;
     MediaCodec codec;
 
@@ -131,9 +131,15 @@ public class MainActivity extends Activity {
             byte[] buf = new byte[65536];
             byte[] alive = "_GPHD_:0:0:2:0.000000\n".getBytes();
             InetSocketAddress cam = new InetSocketAddress("10.5.5.9", 8554);
-            long sent = 0, got = System.currentTimeMillis();
+            long sent = 0, got = System.currentTimeMillis(), report = got + 6000;
+            int packets = 0, ts = 0;
+            shown = 0;
             while (my == gen) {
                 long now = System.currentTimeMillis();
+                if (now > report && shown == 0) {
+                    say("Sin imagen. Paquetes " + packets + ", TS " + ts + ", inicio " + (started ? "si" : "no"));
+                    report = now + 4000;
+                }
                 if (now - sent > 2500) {
                     s.send(new DatagramPacket(alive, alive.length, cam));
                     sent = now;
@@ -146,8 +152,15 @@ public class MainActivity extends Activity {
                     if (now - got > 8000) { say("No llega video. Pulsa Ver cámara dos veces."); got = now; }
                     continue;
                 }
-                for (int o = 0; o + 188 <= p.getLength(); o += 188)
-                    if (buf[o] == 0x47) packet(buf, o);
+                packets++;
+                int len = p.getLength();
+                for (int o = 0; o + 188 <= len; ) {
+                    if (buf[o] == 0x47 && (o + 376 > len || buf[o + 188] == 0x47)) {
+                        packet(buf, o);
+                        ts++;
+                        o += 188;
+                    } else o++;
+                }
             }
         } catch (Exception e) {
             if (my == gen) say("Error de video: " + e.getClass().getSimpleName());
@@ -186,7 +199,7 @@ public class MainActivity extends Activity {
         }
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         for (int out; (out = codec.dequeueOutputBuffer(info, 0)) >= 0 || out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED; ) {
-            if (out >= 0) codec.releaseOutputBuffer(out, true);
+            if (out >= 0) { codec.releaseOutputBuffer(out, true); shown++; }
             else {
                 MediaFormat f = codec.getOutputFormat();
                 int vw = f.getInteger(MediaFormat.KEY_WIDTH), vh = f.getInteger(MediaFormat.KEY_HEIGHT);

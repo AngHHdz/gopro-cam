@@ -160,7 +160,12 @@ function process(){
   }
   x.putImageData(img,0,0);
 }
-const download=(b,n)=>{const f=new FileReader();f.onload=()=>say(Android.save(f.result.split(',')[1],n)?'Guardada en Galería/GoPro':'No se pudo guardar');f.readAsDataURL(b)};
+function notice(t){
+  say(t);const d=document.createElement('div');d.textContent=t;
+  d.style.cssText='position:fixed;left:16px;right:16px;bottom:24px;padding:16px;border-radius:12px;background:var(--go);color:var(--bg);font-weight:bold;z-index:9';
+  document.body.append(d);setTimeout(()=>d.remove(),3500);
+}
+const download=(b,n)=>{const f=new FileReader();f.onload=()=>notice(Android.save(f.result.split(',')[1],n)?'✓ Foto guardada en Galería/GoPro':'No se pudo guardar');f.readAsDataURL(b)};
 $('apply').onclick=apply;
 $('orig').onclick=()=>{show();say('Original')};
 $('save').onclick=()=>$('c').toBlob(b=>download(b,'mejorada_'+name),'image/jpeg',.97);
