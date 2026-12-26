@@ -284,11 +284,15 @@ public class MainActivity extends Activity {
         if (web != null) runOnUiThread(() -> web.evaluateJavascript(expression, null));
     }
 
+    private void reportAiProgress(int percent, String message) {
+        runJs("window.onAiProgress && window.onAiProgress(" + percent + "," +
+            JSONObject.quote(message) + ")");
+    }
+
     @JavascriptInterface public void downloadAiModel() {
         new Thread(() -> {
             try {
-                new LocalAiEnhancer(this).downloadModel((percent, message) ->
-                    runJs("window.onAiStatus && window.onAiStatus(" + JSONObject.quote(message) + ")"));
+                new LocalAiEnhancer(this).downloadModel(this::reportAiProgress);
                 runJs("window.onAiModelReady && window.onAiModelReady()");
             } catch (Exception e) {
                 runJs("window.onAiError && window.onAiError(" +
@@ -301,15 +305,14 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             Bitmap input = null;
             try {
+                reportAiProgress(0, "Preparando fotografía…");
                 byte[] bytes = Base64.decode(base64Jpeg, Base64.DEFAULT);
                 input = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                 if (input == null) throw new IOException("No se pudo decodificar la fotografía.");
-                final Bitmap source = input;
-                Bitmap enhanced = new LocalAiEnhancer(this).enhance(source, strength, (percent, message) ->
-                    runJs("window.onAiStatus && window.onAiStatus(" + JSONObject.quote(message) + ")"));
+                Bitmap enhanced = new LocalAiEnhancer(this).enhance(input, strength, this::reportAiProgress);
                 Bitmap old = pendingAiBitmap;
                 pendingAiBitmap = enhanced;
-                if (old != null && !old.isRecycled()) old.recycle();
+                if (old != null && old != enhanced && !old.isRecycled()) old.recycle();
 
                 int max = 1400;
                 float scale = Math.min(1f, max / (float)Math.max(enhanced.getWidth(), enhanced.getHeight()));
@@ -321,10 +324,9 @@ public class MainActivity extends Activity {
                 preview.compress(Bitmap.CompressFormat.JPEG, 88, out);
                 String data = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
                 if (preview != enhanced) preview.recycle();
-                String name = "NAFNet_" + System.currentTimeMillis() + ".jpg";
+                reportAiProgress(100, "Preparando vista previa…");
                 runJs("window.onAiDone && window.onAiDone(" +
-                    JSONObject.quote("data:image/jpeg;base64," + data) + "," +
-                    JSONObject.quote(name) + ")");
+                    JSONObject.quote("data:image/jpeg;base64," + data) + ")");
             } catch (Exception e) {
                 runJs("window.onAiError && window.onAiError(" +
                     JSONObject.quote("Falló el procesamiento IA: " + e.getMessage()) + ")");
@@ -334,22 +336,35 @@ public class MainActivity extends Activity {
         }, "NAFNet-Inference").start();
     }
 
-    @JavascriptInterface public boolean saveAiResult() {
-        Bitmap bitmap = pendingAiBitmap;
-        if (bitmap == null || bitmap.isRecycled()) return false;
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.Images.Media.DISPLAY_NAME, "GoPro_NAFNet_" + System.currentTimeMillis() + ".jpg");
-        values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-        values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GoPro/Enhanced");
-        Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-        if (uri == null) return false;
-        try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
-            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 96, stream)) throw new IOException("No se pudo codificar JPEG.");
-            return true;
-        } catch (IOException e) {
-            getContentResolver().delete(uri, null, null);
-            return false;
-        }
+    @JavascriptInterface public void saveAiResult() {
+        new Thread(() -> {
+            Bitmap bitmap = pendingAiBitmap;
+            if (bitmap == null || bitmap.isRecycled()) {
+                runJs("window.onAiSaved && window.onAiSaved(false,'No hay una mejora para guardar.')");
+                return;
+            }
+            runJs("window.onAiSaveStart && window.onAiSaveStart()");
+            Uri uri = null;
+            try {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME,
+                    "GoPro_NAFNet_" + System.currentTimeMillis() + ".jpg");
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GoPro/Enhanced");
+                uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new IOException("No se pudo crear el archivo en Galería.");
+                try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
+                    if (stream == null || !bitmap.compress(Bitmap.CompressFormat.JPEG, 96, stream))
+                        throw new IOException("No se pudo codificar la fotografía.");
+                    stream.flush();
+                }
+                runJs("window.onAiSaved && window.onAiSaved(true,'Fotografía guardada en Pictures/GoPro/Enhanced.')");
+            } catch (Exception e) {
+                if (uri != null) getContentResolver().delete(uri, null, null);
+                runJs("window.onAiSaved && window.onAiSaved(false," +
+                    JSONObject.quote("Error al guardar: " + e.getMessage()) + ")");
+            }
+        }, "NAFNet-Save").start();
     }
 
     @JavascriptInterface public boolean aiReady() { return new LocalAiEnhancer(this).isModelInstalled(); }
