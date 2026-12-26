@@ -21,8 +21,8 @@ public final class LocalAiEnhancer {
     private static final String MODEL_SHA256 =
         "092dc37894ee36f3ceef1359f73b0e566a24c9194138458cfd92b56d8f74647a";
     private static final long MODEL_BYTES = 117085438L;
-    private static final int TILE = 512;
-    private static final int OVERLAP = 32;
+    private static final int TILE = 640;
+    private static final int OVERLAP = 48;
     private static volatile OrtSession cachedSession;
     private static volatile boolean verifiedThisProcess;
     private static final Object SESSION_LOCK = new Object();
@@ -135,7 +135,7 @@ public final class LocalAiEnhancer {
             progress.update(0, "Inicializando NAFNet en memoria…");
             OrtEnvironment env = OrtEnvironment.getEnvironment();
             OrtSession.SessionOptions options = new OrtSession.SessionOptions();
-            options.setIntraOpNumThreads(Math.max(2, Math.min(4,
+            options.setIntraOpNumThreads(Math.max(2, Math.min(6,
                 Runtime.getRuntime().availableProcessors())));
             options.setInterOpNumThreads(1);
             options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
@@ -187,6 +187,7 @@ public final class LocalAiEnhancer {
                      OrtSession.Result result = session.run(Collections.singletonMap("input", tensor))) {
                     OnnxTensor outTensor = (OnnxTensor) result.get(0);
                     FloatBuffer out = outTensor.getFloatBuffer();
+                    out.rewind();
                     for (int ty = top; ty < bottom; ty++) {
                         int gy = y0 + ty;
                         if (gy >= height) continue;
@@ -225,10 +226,10 @@ public final class LocalAiEnhancer {
         int half = denoised.length / 2, count = 0, median = 0;
         for (; median < 256; median++) { count += histogram[median]; if (count >= half) break; }
         float yMedian = Math.max(0.015f, median / 255.0f);
-        float targetMedian = 0.19f;
+        float targetMedian = 0.205f;
         float gain = targetMedian * (1.0f - yMedian) /
             (yMedian * (1.0f - targetMedian));
-        gain = Math.max(1.0f, Math.min(2.8f, gain));
+        gain = Math.max(1.0f, Math.min(3.0f, gain));
 
         // Reutiliza el buffer de la foto original como destino para ahorrar ~4 bytes/píxel.
         // La imagen original ya no se necesita una vez terminada la inferencia neuronal.
@@ -253,8 +254,10 @@ public final class LocalAiEnhancer {
                     neighbours += luma(denoised[idx - width]);
                     neighbours += luma(denoised[idx + width]);
                     float edge = center - neighbours * 0.25f;
-                    float sharpen = Math.max(-0.025f, Math.min(0.025f, edge * 0.16f));
-                    r = clamp(r + sharpen); g = clamp(g + sharpen); b = clamp(b + sharpen);
+                    if (Math.abs(edge) > 0.010f) {
+                        float sharpen = Math.max(-0.040f, Math.min(0.040f, edge * 0.28f));
+                        r = clamp(r + sharpen); g = clamp(g + sharpen); b = clamp(b + sharpen);
+                    }
                 }
                 original[idx] = Color.rgb(clamp8(r*255), clamp8(g*255), clamp8(b*255));
             }
