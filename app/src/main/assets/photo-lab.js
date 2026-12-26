@@ -12,6 +12,9 @@
     #sdLab button:disabled{opacity:.45}
     .sdMuted{font-size:12px;color:#a9bdc7;line-height:1.45}
     #sdStrength{width:100%;margin:8px 0}
+    #sdProgress{width:100%;height:9px;margin:8px 0;accent-color:#19b7d2}
+    #sdProgress[hidden]{display:none}
+    #sdProgressText{font-size:12px;color:#a9bdc7;margin:0 0 8px}
   `;
   document.head.append(style);
   const anchor = $('see')?.parentElement || $('modes');
@@ -22,6 +25,8 @@
     <button id="sdToggle" type="button">▣ Galería de tarjeta SD</button>
     <div id="sdContent" hidden>
       <p class="sdMuted" id="sdStatus">Conecta la GoPro para consultar su tarjeta SD.</p>
+      <progress id="sdProgress" max="100" value="0" hidden></progress>
+      <p id="sdProgressText" hidden></p>
       <button id="sdReload" type="button">Actualizar galería</button>
       <div id="sdGrid"></div>
       <p id="sdSelected" class="sdMuted">Selecciona una fotografía.</p>
@@ -42,7 +47,7 @@
   anchor.after(panel);
 
   const status=$('sdStatus'), grid=$('sdGrid'), preview=$('sdPreview'), result=$('sdResult');
-  let selected=null, sourceImage=null, processedCanvas=null, selectedName='gopro.jpg', resultMode='none';
+  let selected=null, sourceImage=null, sourceBlob=null, processedCanvas=null, selectedName='gopro.jpg', resultMode='none';
 
   function imageUrl(path) {
     return '/videos/DCIM/' + path.split('/').map(encodeURIComponent).join('/');
@@ -55,17 +60,34 @@
       ? 'NAFNet SIDD listo. Procesamiento neuronal local disponible.'
       : 'NAFNet no instalado. Descarga inicial de aproximadamente 117 MB. Las fotografías se procesan localmente.';
   }
+  function showProgress(percent, message, indeterminate=false) {
+    const bar=$('sdProgress'), label=$('sdProgressText');
+    bar.hidden=false; label.hidden=false;
+    if(indeterminate) bar.removeAttribute('value');
+    else { bar.max=100; bar.value=Math.max(0,Math.min(100,percent)); }
+    label.textContent=message;
+    $('sdStatus').textContent=message;
+  }
+  function hideProgress() {
+    $('sdProgress').hidden=true; $('sdProgressText').hidden=true;
+  }
+  window.onAiProgress = (percent,message) => showProgress(percent,message,false);
   window.onAiStatus = message => {
     $('sdStatus').textContent=message;
     $('sdAiStatus').textContent=message;
   };
   window.onAiModelReady = () => {
+    $('sdProgress').value=100;
+    $('sdProgressText').textContent='Modelo instalado y listo.';
     updateAiState();
     $('sdStatus').textContent='Modelo NAFNet instalado y verificado. Ya puedes mejorar fotografías.';
+    setTimeout(hideProgress,1800);
   };
   window.onAiError = message => {
     $('sdStatus').textContent=message;
     $('sdDownload').disabled=false;
+    $('sdAi').disabled=!sourceImage || !Android.aiReady();
+    $('sdProgressText').textContent=message;
     updateAiState();
   };
   window.onAiDone = (dataUrl, name) => {
@@ -73,11 +95,25 @@
     result.hidden=false;
     resultMode='ai';
     $('sdSave').disabled=false;
+    $('sdAi').disabled=false;
     $('sdStatus').textContent='Mejora neuronal terminada. La vista previa es reducida; al guardar se conserva la resolución original.';
+    $('sdProgress').value=100;
+    $('sdProgressText').textContent='Procesamiento terminado.';
+  };
+  window.onAiSaveStart = () => {
+    $('sdSave').disabled=true;
+    showProgress(0,'Guardando fotografía en Galería/GoPro/Enhanced…',true);
+  };
+  window.onAiSaved = (ok,message) => {
+    $('sdSave').disabled=false;
+    $('sdStatus').textContent=message;
+    $('sdProgressText').textContent=message;
+    $('sdProgress').value=ok?100:0;
+  };
   };
 
   async function loadGallery() {
-    grid.replaceChildren(); selected=null; sourceImage=null; processedCanvas=null; resultMode='none';
+    grid.replaceChildren(); selected=null; sourceImage=null; sourceBlob=null; processedCanvas=null; resultMode='none';
     preview.hidden=true; result.hidden=true;
     $('sdQuick').disabled=$('sdAi').disabled=$('sdSave').disabled=$('sdReset').disabled=true;
     status.textContent='Consultando archivos de la GoPro…';
@@ -113,6 +149,7 @@
       const response=await fetch(imageUrl(file.path),{cache:'no-store'});
       if(!response.ok)throw new Error('HTTP '+response.status+' al descargar foto');
       const blob=await response.blob();
+      sourceBlob=blob;
       sourceImage=await createImageBitmap(blob);
       $('sdSelected').textContent=file.name+' · '+sourceImage.width+' × '+sourceImage.height+' · original de solo lectura';
       $('sdQuick').disabled=false; $('sdReset').disabled=false;
@@ -146,10 +183,15 @@
     if(!sourceImage || !Android.aiReady())return;
     $('sdAi').disabled=true;$('sdSave').disabled=true;
     status.textContent='Preparando fotografía para NAFNet…';
-    const c=document.createElement('canvas');c.width=sourceImage.width;c.height=sourceImage.height;
-    c.getContext('2d').drawImage(sourceImage,0,0);
-    const url=c.toDataURL('image/jpeg',.98);
-    Android.enhanceAi(url.substring(url.indexOf(',')+1),parseInt($('sdStrength').value,10));
+    if(!sourceBlob) { status.textContent='No se conservó el archivo original. Vuelve a seleccionar la foto.'; return; }
+    showProgress(0,'Preparando archivo original sin recomprimir…');
+    const reader=new FileReader();
+    reader.onload=()=>{
+      const url=String(reader.result);
+      Android.enhanceAi(url.substring(url.indexOf(',')+1),parseInt($('sdStrength').value,10));
+    };
+    reader.onerror=()=>{status.textContent='No se pudo leer el archivo original.';$('sdAi').disabled=false;};
+    reader.readAsDataURL(sourceBlob);
   }
 
   $('sdToggle').onclick=()=>{const content=$('sdContent');content.hidden=!content.hidden;if(!content.hidden)loadGallery();};
@@ -166,8 +208,7 @@
   $('sdReset').onclick=()=>{processedCanvas=null;resultMode='none';result.hidden=true;$('sdSave').disabled=true;status.textContent='Vista original. No se ha modificado el archivo de la SD.';};
   $('sdSave').onclick=()=>{
     if(resultMode==='ai'){
-      const ok=Android.saveAiResult();
-      status.textContent=ok?'Fotografía NAFNet guardada en Pictures/GoPro/Enhanced.':'No se pudo guardar la fotografía mejorada.';
+      Android.saveAiResult();
     }else if(resultMode==='quick' && processedCanvas){
       const data=processedCanvas.toDataURL('image/jpeg',.96).split(',')[1];
       const safe='mejorada_'+selectedName.replace(/[^A-Za-z0-9_.-]/g,'_');
