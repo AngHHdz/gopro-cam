@@ -209,8 +209,8 @@ public final class LocalAiEnhancer {
                     }
                 }
                 done++;
-                progress.update(done * 100 / total,
-                    "Reducción de ruido IA: " + (done * 100 / total) + "% · bloque " + done + "/" + total);
+                progress.update(done * 85 / total,
+                    "Reducción de ruido IA: " + (done * 85 / total) + "% · bloque " + done + "/" + total);
             }
         }
 
@@ -230,7 +230,8 @@ public final class LocalAiEnhancer {
             (yMedian * (1.0f - targetMedian));
         gain = Math.max(1.0f, Math.min(2.8f, gain));
 
-        int[] enhanced = new int[denoised.length];
+        // Reutiliza el buffer de la foto original como destino para ahorrar ~4 bytes/píxel.
+        // La imagen original ya no se necesita una vez terminada la inferencia neuronal.
         for (int y = 0; y < height; y++) {
             int row = y * width;
             for (int x = 0; x < width; x++) {
@@ -255,13 +256,15 @@ public final class LocalAiEnhancer {
                     float sharpen = Math.max(-0.025f, Math.min(0.025f, edge * 0.16f));
                     r = clamp(r + sharpen); g = clamp(g + sharpen); b = clamp(b + sharpen);
                 }
-                enhanced[idx] = Color.rgb(clamp8(r*255), clamp8(g*255), clamp8(b*255));
+                original[idx] = Color.rgb(clamp8(r*255), clamp8(g*255), clamp8(b*255));
             }
-            if ((y & 127) == 0) progress.update(90 + (y * 10 / height),
-                "Ajustando sombras y detalle: " + (90 + y * 10 / height) + "%");
+            if ((y & 127) == 0) progress.update(85 + (y * 15 / height),
+                "Ajustando sombras y detalle: " + (85 + y * 15 / height) + "%");
         }
         Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        result.setPixels(enhanced, 0, width, 0, 0, width, height);
+        result.setPixels(original, 0, width, 0, 0, width, height);
+        Arrays.fill(original, 0);
+        Arrays.fill(denoised, 0);
         progress.update(100, "Mejora terminada.");
         return result;
     }
