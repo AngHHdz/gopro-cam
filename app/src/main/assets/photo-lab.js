@@ -65,7 +65,8 @@
   };
   window.onAiError = message => {
     $('sdStatus').textContent=message;
-    $('sdAi').disabled=false;
+    $('sdDownload').disabled=false;
+    updateAiState();
   };
   window.onAiDone = (dataUrl, name) => {
     result.src=dataUrl;
