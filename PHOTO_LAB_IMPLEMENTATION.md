@@ -1,46 +1,41 @@
 # GoPro Cam — Laboratorio fotográfico fiel
 
-## Estado de esta rama
+## Implementación NAFNet
 
-Esta rama prepara la base de integración sin alterar `main`.
+La rama incorpora NAFNet SIDD width-32 mediante ONNX Runtime Android.
 
-- Dependencia ONNX Runtime Android añadida.
-- Clase `LocalAiEnhancer` para detectar y copiar un modelo ONNX desde assets.
-- La integración no contiene un modelo entrenado ni ejecuta inferencia todavía.
-- No se ha activado ningún servicio en la nube ni se envían fotos fuera del dispositivo.
-- La galería SD sigue usando los endpoints GoPro ya presentes en `index.html`.
+- Modelo: `nafnet-sidd-w32.onnx`
+- Origen: `tomfl/obscura-models` (conversión ONNX del checkpoint oficial NAFNet SIDD width-32).
+- Licencia declarada: MIT; conservar atribución a Megvii Research / NAFNet.
+- Tamaño esperado: 117,085,438 bytes.
+- SHA-256 verificado: `092dc37894ee36f3ceef1359f73b0e566a24c9194138458cfd92b56d8f74647a`.
+- Entrada/salida: float32 NCHW RGB [0,1], dimensiones múltiplos de 16.
+- Inferencia por bloques 512×512 con solapamiento para reducir artefactos en bordes.
+- El modelo se descarga solo después de pulsar el botón explícito; las fotografías nunca se envían a la nube.
 
-## Modelo que falta
+## Flujo de uso
 
-Añadir un modelo de restauración/denoise compatible en:
+1. Conectar GoPro y abrir Galería de tarjeta SD.
+2. Seleccionar una foto JPG.
+3. Descargar NAFNet (~117 MB) una sola vez. La descarga usa una red con Internet, incluso si el proceso está enlazado al Wi-Fi local de GoPro.
+4. Ejecutar Mejora con IA.
+5. Comparar la vista previa con el original.
+6. Guardar el resultado en `Pictures/GoPro/Enhanced`.
 
-`app/src/main/assets/nafnet_denoise_256.onnx`
+## Fidelidad y limitaciones
 
-Contrato que debe validarse antes de habilitar inferencia:
-- entrada float32 NCHW: [1, 3, 256, 256]
-- salida float32 NCHW: [1, 3, 256, 256]
-- RGB normalizado a [0, 1]
-- modelo de denoise/restauración, no difusión, face restoration, inpainting ni super-resolution generativa.
+- No se utilizan difusión, face swap, face restoration, inpainting ni generación de objetos.
+- El modelo reduce ruido; no puede recuperar información que el sensor no capturó.
+- Se mezcla el resultado neuronal con el original con intensidad ajustable (25–65%).
+- Se aplica una curva tonal suave después de la inferencia para levantar sombras con protección de luces.
+- La salida conserva dimensiones y geometría de la fuente.
+- El original de la tarjeta SD nunca se modifica.
+- No se debe considerar la restauración como evidencia forense: todo denoiser puede alterar píxeles.
 
-No se debe renombrar un checkpoint PyTorch (.pth) a .onnx: requiere exportación real y validación numérica. NAFNet publica implementaciones y checkpoints, pero el exportador ONNX y el modelo concreto deben probarse con fotos GoPro antes de distribuir el APK.
+## Compatibilidad
 
-## Política de fidelidad
+La inferencia usa ONNX Runtime Android CPU. El primer uso puede tardar, especialmente en imágenes grandes; el procesamiento por tiles limita memoria. La aceleración NNAPI no está activada hasta medir compatibilidad y calidad en el dispositivo objetivo.
 
-1. Original inmutable; toda salida se guarda como archivo nuevo.
-2. Sin face swap, face restoration, inpainting, diffusion ni generación de objetos.
-3. No se promete recuperación de información que el sensor no capturó.
-4. Intensidad conservadora y vista comparativa.
-5. La opción nube será opt-in, apagada por defecto y requerirá endpoint HTTPS y consentimiento explícito. No incluir claves API dentro del APK.
+## Nube opcional
 
-## Próximos pasos técnicos
-
-1. Implementar listado paginado de `gpMediaList` y miniaturas por carpeta/archivo.
-2. Añadir lectura y decodificación nativa para no transportar fotos completas como Base64 por el puente JavaScript.
-3. Exportar un checkpoint NAFNet denoise a ONNX y validar dimensiones, rango, calidad y consumo de memoria.
-4. Implementar inferencia por mosaicos (tiles) para fotos de resolución completa.
-5. Añadir aceleración por hardware solo después de medir el rendimiento en el teléfono destino.
-6. Añadir proveedor nube opcional detrás de una interfaz separada, sin fallback automático.
-
-## Dependencia y compatibilidad
-
-ONNX Runtime Android se integra desde Maven. La primera validación debe usar CPU para resultados reproducibles; el proveedor NNAPI no se activa automáticamente porque su rendimiento depende del dispositivo y Android lo ha marcado como obsoleto.
+No hay proveedor de nube habilitado. La implementación actual es local tras la descarga inicial del modelo. No contiene API keys ni sube fotografías.
