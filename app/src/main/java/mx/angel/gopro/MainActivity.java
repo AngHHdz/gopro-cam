@@ -222,6 +222,60 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Consulta el servidor multimedia de GoPro directamente.
+     * gpMediaList vive normalmente en el puerto 8080, separado de gpControl (80).
+     * Devuelve diagnóstico explícito para no ocultar fallos detrás de un HTTP 502 genérico.
+     */
+    @JavascriptInterface public String mediaList() {
+        connect();
+        StringBuilder diagnostics = new StringBuilder();
+        int[] ports = new int[]{8080, 80};
+        for (int port : ports) {
+            HttpURLConnection c = null;
+            try {
+                URL url = new URL("http://10.5.5.9:" + port + "/gp/gpMediaList");
+                c = (HttpURLConnection) url.openConnection();
+                c.setConnectTimeout(4000);
+                c.setReadTimeout(12000);
+                c.setRequestMethod("GET");
+                c.setRequestProperty("Accept", "application/json");
+                c.setUseCaches(false);
+                int code = c.getResponseCode();
+                InputStream stream = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
+                String body = "";
+                if (stream != null) {
+                    try (InputStream in = stream; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                        byte[] buffer = new byte[8192];
+                        for (int n; (n = in.read(buffer)) != -1;) out.write(buffer, 0, n);
+                        body = out.toString("UTF-8");
+                    }
+                }
+                if (code == 200) {
+                    JSONObject parsed = new JSONObject(body);
+                    if (parsed.has("media")) return parsed.toString();
+                    diagnostics.append("Puerto ").append(port).append(": HTTP 200 sin campo media. ");
+                } else {
+                    diagnostics.append("Puerto ").append(port).append(": HTTP ").append(code).append(". ");
+                }
+            } catch (Exception e) {
+                diagnostics.append("Puerto ").append(port).append(": ")
+                    .append(e.getClass().getSimpleName()).append(" ")
+                    .append(String.valueOf(e.getMessage())).append(". ");
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        try {
+            JSONObject error = new JSONObject();
+            error.put("error", diagnostics.toString());
+            error.put("hint", "Verifica que el teléfono siga conectado al Wi-Fi de la GoPro, que la cámara esté encendida en App Mode y que tenga tarjeta SD.");
+            return error.toString();
+        } catch (Exception ignored) {
+            return "{\"error\":\"No se pudo consultar el servidor multimedia\"}";
+        }
+    }
+
     @JavascriptInterface public String aiStatus() {
         return new LocalAiEnhancer(this).status();
     }
