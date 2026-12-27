@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory;
 import android.content.ContentValues;
 import android.net.*;
 import android.os.Bundle;
+import android.os.Build;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.app.AlertDialog;
@@ -449,18 +450,55 @@ public class MainActivity extends Activity {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
         values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
+        String destination = relativePath == null ? "" : relativePath;
+        // Android restricts generic MediaStore.Files entries to public roots such as
+        // Documents/ and Download/. Images remain under Pictures/.
+        if (genericFile && destination.startsWith("Pictures/"))
+            destination = "Documents/" + destination.substring("Pictures/".length());
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, destination);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri collection = genericFile
             ? MediaStore.Files.getContentUri("external")
             : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
         Uri uri = getContentResolver().insert(collection, values);
-        if (uri == null) throw new IOException("No se pudo crear " + name);
+        if (uri == null) throw new IOException("Android no permitió crear " + name + " en " + destination);
         try (InputStream in = new BufferedInputStream(new FileInputStream(source));
-             OutputStream out = new BufferedOutputStream(getContentResolver().openOutputStream(uri))) {
+             OutputStream out = new BufferedOutputStream(getContentResolver().openOutputStream(uri, "w"))) {
             if (out == null) throw new IOException("No se pudo abrir destino " + name);
             byte[] buffer = new byte[128 * 1024];
             for (int n; (n = in.read(buffer)) != -1;) out.write(buffer, 0, n);
             out.flush();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues ready = new ContentValues();
+                ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                getContentResolver().update(uri, ready, null, null);
+            }
+        } catch (Exception e) {
+            getContentResolver().delete(uri, null, null);
+            throw e;
+        }
+        return uri;
+    }
+
+    private Uri publishImageBytes(byte[] data, String name, String relativePath) throws Exception {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Images.Media.DISPLAY_NAME, name.replaceAll("[^A-Za-z0-9_.-]", "_"));
+        values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+        values.put(MediaStore.Images.Media.RELATIVE_PATH, relativePath);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            values.put(MediaStore.Images.Media.IS_PENDING, 1);
+        Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+        if (uri == null) throw new IOException("Android no permitió crear la fotografía en Galería.");
+        try (OutputStream out = getContentResolver().openOutputStream(uri, "w")) {
+            if (out == null) throw new IOException("No se pudo abrir el archivo de destino.");
+            out.write(data);
+            out.flush();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues ready = new ContentValues();
+                ready.put(MediaStore.Images.Media.IS_PENDING, 0);
+                getContentResolver().update(uri, ready, null, null);
+            }
         } catch (Exception e) {
             getContentResolver().delete(uri, null, null);
             throw e;
@@ -593,18 +631,26 @@ public class MainActivity extends Activity {
         return new LocalAiEnhancer(this).status();
     }
 
-    @JavascriptInterface public boolean save(String data, String name) {
-        ContentValues v = new ContentValues();
-        v.put(MediaStore.Images.Media.DISPLAY_NAME, name.replaceAll("[^A-Za-z0-9_.-]", "_"));
-        v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-        v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GoPro");
-        Uri u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
-        if (u == null) return false;
-        try (OutputStream o = getContentResolver().openOutputStream(u)) {
-            o.write(Base64.decode(data, Base64.DEFAULT));
-            runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Foto guardada")
-                    .setMessage("Está en Galería, carpeta GoPro.").setPositiveButton("Aceptar", null).show());
-            return true;
-        } catch (IOException e) { return false; }
+    @JavascriptInterface public String saveOriginalFromSd(String data, String name) {
+        try {
+            byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+            String safe = name == null ? "GoPro_Original.jpg" : name.replaceAll("[^A-Za-z0-9_.-]", "_");
+            Uri saved = publishImageBytes(bytes, "Original_" + safe, "Pictures/GoPro/Originals");
+            return "OK: original guardado en Galería/GoPro/Originals.";
+        } catch (Exception e) {
+            return "ERROR: no se pudo guardar el original: " +
+                (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
     }
+
+    @JavascriptInterface public boolean save(String data, String name) {
+        try {
+            byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+            String safe = name == null ? "GoPro.jpg" : name.replaceAll("[^A-Za-z0-9_.-]", "_");
+            publishImageBytes(bytes, safe, "Pictures/GoPro");
+            return true;
+        } catch (Exception e) {
+            android.util.Log.e("GoProCam", "Error guardando imagen en Galería", e);
+            return false;
+        }
 }
