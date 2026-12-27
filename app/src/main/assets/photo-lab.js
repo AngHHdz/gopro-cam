@@ -15,6 +15,9 @@
     #sdProgress{width:100%;height:9px;margin:8px 0;accent-color:#19b7d2}
     #sdProgress[hidden]{display:none}#sdDownload:disabled{opacity:.8;cursor:wait}#sdProgressText{min-height:18px;font-weight:600}
     #sdProgressText{font-size:12px;color:#a9bdc7;margin:0 0 8px}
+    #sdAiFeedback{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.025)}
+    #sdAiFeedback p{margin:6px 0}
+    #sdSaveOriginal{border-color:var(--go)}
   `;
   document.head.append(style);
   const anchor = $('see')?.parentElement || $('modes');
@@ -25,8 +28,6 @@
     <button id="sdToggle" type="button">▣ Galería de tarjeta SD</button>
     <div id="sdContent" hidden>
       <p class="sdMuted" id="sdStatus">Conecta la GoPro para consultar su tarjeta SD.</p>
-      <progress id="sdProgress" max="100" value="0" hidden></progress>
-      <p id="sdProgressText" hidden></p>
       <button id="sdReload" type="button">Actualizar galería</button>
       <div id="sdGrid"></div>
       <p id="sdSelected" class="sdMuted">Selecciona una fotografía.</p>
@@ -36,15 +37,20 @@
         <button id="sdAi" type="button" disabled>Mejora con IA</button>
         <button id="sdSave" type="button" disabled>Guardar mejorada</button>
         <button id="sdReset" type="button" disabled>Ver original</button>
+        <button id="sdSaveOriginal" type="button" disabled>Guardar original</button>
       </div>
       <label class="sdMuted" for="sdStrength">Intensidad de IA: <span id="sdStrengthValue">60%</span></label>
       <input id="sdStrength" type="range" min="25" max="70" step="5" value="60">
+      <div id="sdAiFeedback">
+        <progress id="sdProgress" max="100" value="0" hidden></progress>
+        <p id="sdProgressText" class="sdMuted" hidden></p>
+        <p class="sdMuted" id="sdAiStatus">NAFNet: modelo no descargado. Descarga inicial de 117 MB; no requiere conexión con la cámara. Las fotografías nunca se envían a Internet.</p>
+      </div>
       <label class="sdMuted"><input id="sdDocumentMode" type="checkbox"> Modo Documento (sin cambios de color; conserva original y SHA-256)</label>
       <label class="sdMuted"><input id="sdFisheye" type="checkbox"> Corregir ojo de pez (experimental)</label>
       <button id="sdDownload" type="button">Descargar modelo NAFNet (117 MB)</button>
       <p class="sdMuted">La descarga necesita Internet, pero no requiere estar conectado a la GoPro. Si estás en el Wi-Fi de la cámara, la app intentará usar datos móviles sin desconectarla. Si se interrumpe, podrás reanudarla.</p>
       <img id="sdResult" hidden alt="Fotografía mejorada">
-      <p class="sdMuted" id="sdAiStatus">NAFNet: modelo no descargado. Descarga inicial de 117 MB; no requiere conexión con la cámara. Las fotografías nunca se envían a Internet.</p>
       <p class="sdMuted">NAFNet reduce ruido con IA local. Después aplica una curva tonal suave para levantar sombras y proteger luces. No genera ni sustituye objetos. El original de la SD permanece intacto.</p>
     </div>`;
   anchor.after(panel);
@@ -69,7 +75,7 @@
     if(indeterminate) bar.removeAttribute('value');
     else { bar.max=100; bar.value=Math.max(0,Math.min(100,percent)); }
     label.textContent=message;
-    $('sdStatus').textContent=message;
+    $('sdAiStatus').textContent=message;
   }
   function hideProgress() {
     $('sdProgress').hidden=true; $('sdProgressText').hidden=true;
@@ -81,7 +87,6 @@
       $('sdDownload').textContent='Descargando NAFNet · '+percent+'%';
   };
   window.onAiStatus = message => {
-    $('sdStatus').textContent=message;
     $('sdAiStatus').textContent=message;
   };
   window.onAiModelReady = () => {
@@ -91,12 +96,12 @@
     $('sdProgress').value=100;
     $('sdProgressText').textContent='Modelo instalado y listo.';
     updateAiState();
-    $('sdStatus').textContent='Modelo NAFNet instalado y verificado. Ya puedes mejorar fotografías.';
+    $('sdAiStatus').textContent='Modelo NAFNet instalado y verificado. Ya puedes mejorar fotografías.';
     setTimeout(hideProgress,1800);
   };
   window.onAiError = message => {
     modelDownloadRunning=false;
-    $('sdStatus').textContent=message;
+    $('sdAiStatus').textContent=message;
     $('sdDownload').disabled=false;
     $('sdDownload').textContent='Reintentar descarga NAFNet';
     $('sdAi').disabled=!sourceImage || !Android.aiReady();
@@ -109,7 +114,7 @@
     resultMode='ai';
     $('sdSave').disabled=false;
     $('sdAi').disabled=false;
-    $('sdStatus').textContent='Mejora neuronal terminada. La vista previa es reducida; al guardar se conserva la resolución original.';
+    $('sdAiStatus').textContent='Mejora neuronal terminada. La vista previa es reducida; al guardar se conserva la resolución original.';
     $('sdProgress').value=100;
     $('sdProgressText').textContent='Procesamiento terminado.';
   };
@@ -120,7 +125,7 @@
   };
   window.onAiSaved = (ok,message) => {
     $('sdSave').disabled=false;
-    $('sdStatus').textContent=message;
+    $('sdAiStatus').textContent=message;
     $('sdProgressText').textContent=message;
     $('sdProgress').value=ok?100:0;
   };
@@ -128,7 +133,7 @@
   async function loadGallery() {
     grid.replaceChildren(); selected=null; sourceImage=null; sourceBlob=null; processedCanvas=null; resultMode='none';
     preview.hidden=true; result.hidden=true;
-    $('sdQuick').disabled=$('sdAi').disabled=$('sdSave').disabled=$('sdReset').disabled=true;
+    $('sdQuick').disabled=$('sdAi').disabled=$('sdSave').disabled=$('sdReset').disabled=$('sdSaveOriginal').disabled=true;
     status.textContent='Consultando archivos de la GoPro…';
     updateAiState();
     try {
@@ -165,7 +170,7 @@
       sourceBlob=blob;
       sourceImage=await createImageBitmap(blob);
       $('sdSelected').textContent=file.name+' · '+sourceImage.width+' × '+sourceImage.height+' · original de solo lectura';
-      $('sdQuick').disabled=false; $('sdReset').disabled=false;
+      $('sdQuick').disabled=false; $('sdReset').disabled=false; $('sdSaveOriginal').disabled=false;
       updateAiState();
     }catch(e){$('sdSelected').textContent='No se pudo abrir la fotografía: '+e.message;sourceImage=null;updateAiState();}
   }
@@ -232,6 +237,20 @@
   };
   $('sdStrength').oninput=()=>{$('sdStrengthValue').textContent=$('sdStrength').value+'%';};
   $('sdReset').onclick=()=>{processedCanvas=null;resultMode='none';result.hidden=true;$('sdSave').disabled=true;status.textContent='Vista original. No se ha modificado el archivo de la SD.';};
+  $('sdSaveOriginal').onclick=async()=>{
+    if(!sourceBlob||!selected)return;
+    const button=$('sdSaveOriginal');button.disabled=true;
+    status.textContent='Copiando original de la tarjeta SD a Galería/GoPro/Originals…';
+    try{
+      const data=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+        reader.onerror=reject;reader.readAsDataURL(sourceBlob);
+      });
+      const result=Android.saveOriginalFromSd(data,selectedName);
+      status.textContent=result||'No se recibió confirmación del guardado.';
+    }catch(e){status.textContent='No se pudo guardar el original: '+e.message;}
+    finally{button.disabled=false;}
+  };
   $('sdSave').onclick=()=>{
     if(resultMode==='ai'){
       if(!sourceBlob){status.textContent='No se encontró el original para copiar EXIF y calcular SHA-256.';return;}
