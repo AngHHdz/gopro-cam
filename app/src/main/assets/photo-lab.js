@@ -3,7 +3,7 @@
   if ($('sdLab')) return;
   const style = document.createElement('style');
   style.textContent = `
-    #sdLab{margin:0 0 16px;padding:15px;border:1px solid #293a46;border-radius:18px;background:linear-gradient(145deg,#17232d,#0e161d);box-shadow:0 12px 35px #0003;text-align:left}
+    #sdLab{margin:0 0 16px;padding:15px;border:1px solid #293a46;border-radius:18px;background:linear-gradient(145deg,#17232d,#0e161d);box-shadow:0 12px 35px #0003;text-align:left;grid-column:1/-1}
     #sdContent{display:grid;gap:12px;margin-top:12px}
     #sdContent[hidden]{display:none}
     #sdGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:8px 0}
