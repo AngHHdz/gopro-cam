@@ -42,8 +42,9 @@
       <label class="sdMuted"><input id="sdDocumentMode" type="checkbox"> Modo Documento (sin cambios de color; conserva original y SHA-256)</label>
       <label class="sdMuted"><input id="sdFisheye" type="checkbox"> Corregir ojo de pez (experimental)</label>
       <button id="sdDownload" type="button">Descargar modelo NAFNet (117 MB)</button>
+      <p class="sdMuted">La descarga necesita Internet, pero no requiere estar conectado a la GoPro. Si estás en el Wi-Fi de la cámara, la app intentará usar datos móviles sin desconectarla. Si se interrumpe, podrás reanudarla.</p>
       <img id="sdResult" hidden alt="Fotografía mejorada">
-      <p class="sdMuted" id="sdAiStatus">NAFNet: modelo no descargado. La descarga se hace una sola vez; las fotos nunca se envían a Internet.</p>
+      <p class="sdMuted" id="sdAiStatus">NAFNet: modelo no descargado. Descarga inicial de 117 MB; no requiere conexión con la cámara. Las fotografías nunca se envían a Internet.</p>
       <p class="sdMuted">NAFNet reduce ruido con IA local. Después aplica una curva tonal suave para levantar sombras y proteger luces. No genera ni sustituye objetos. El original de la SD permanece intacto.</p>
     </div>`;
   anchor.after(panel);
@@ -60,7 +61,7 @@
     $('sdDownload').hidden=ready;
     $('sdAiStatus').textContent=ready
       ? 'NAFNet SIDD listo. Procesamiento neuronal local disponible.'
-      : 'NAFNet no instalado. Descarga inicial de aproximadamente 117 MB. Las fotografías se procesan localmente.';
+      : 'NAFNet no instalado. Descarga inicial de 117 MB; no requiere conexión con la GoPro. Las fotografías se procesan localmente.';
   }
   function showProgress(percent, message, indeterminate=false) {
     const bar=$('sdProgress'), label=$('sdProgressText');
