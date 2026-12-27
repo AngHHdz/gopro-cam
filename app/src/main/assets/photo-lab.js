@@ -3,25 +3,44 @@
   if ($('sdLab')) return;
   const style = document.createElement('style');
   style.textContent = `
-    #sdLab{margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:12px;text-align:left}
-    #sdGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
-    #sdGrid button{padding:4px;min-width:0}
-    #sdGrid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:7px;display:block}
-    #sdPreview,#sdResult{width:100%;max-height:55vh;object-fit:contain;background:#07121a;border-radius:8px;margin-top:8px}
-    #sdActions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-    #sdLab button:disabled{opacity:.45}
-    .sdMuted{font-size:12px;color:#a9bdc7;line-height:1.45}
-    #sdStrength{width:100%;margin:8px 0}
-    #sdProgress{width:100%;height:9px;margin:8px 0;accent-color:#19b7d2}
-    #sdProgress[hidden]{display:none}#sdDownload:disabled{opacity:.8;cursor:wait}#sdProgressText{min-height:18px;font-weight:600}
-    #sdProgressText{font-size:12px;color:#a9bdc7;margin:0 0 8px}
-    #sdAiFeedback{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.025)}
-    #sdAiFeedback p{margin:6px 0}
-    #sdSaveOriginal{border-color:var(--go)}
-    #sdAiModes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
-    #sdAiModes button[aria-pressed="true"]{background:var(--go);color:#06151c;border-color:var(--go)}
-    #sdCloudNotice{padding:9px;border-left:3px solid #d9a441;background:rgba(217,164,65,.08)}
+    #sdLab{margin:0 0 16px;padding:0;border:0;border-radius:0;text-align:left}
+    #sdContent{display:grid;gap:12px;margin-top:12px}
+    #sdContent[hidden]{display:none}
+    #sdGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:8px 0}
+    #sdGrid button{padding:3px;min-width:0;background:#0b131a;border:1px solid #293a46;border-radius:11px}
+    #sdGrid button:focus{border-color:#00b8df}
+    #sdGrid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;display:block}
+    #sdPreview,#sdResult{width:100%;height:100%;max-height:58vh;object-fit:contain;background:#030609;display:block}
+    .sdCompare{position:relative;width:100%;height:min(58vh,440px);min-height:180px;overflow:hidden;background:#030609;border:1px solid #293a46;border-radius:14px}
+    .sdCompare #sdPreview{position:absolute;inset:0}
+    .sdCompare #sdResult{position:absolute;inset:0;opacity:1;transition:opacity .12s}
+    .sdCompare #sdResult[hidden]{display:none}
+    .sdCompareBadge{position:absolute;top:9px;left:9px;z-index:2;padding:4px 8px;border-radius:7px;background:#07121dcc;color:#fff;font-size:10px;font-weight:800;letter-spacing:.08em}
+    #sdCompareControl{display:grid;grid-template-columns:auto 1fr auto;gap:9px;align-items:center;color:#91a3af;font-size:11px}
+    #sdCompareRange{width:100%;accent-color:#00b8df}
+    #sdActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+    #sdActions button{margin:0;min-height:43px}
+    #sdLab button{font-size:13px}
+    #sdLab button:disabled{opacity:.4}
+    .sdMuted{font-size:12px;color:#91a3af;line-height:1.5;margin:0}
+    #sdSelected{font-size:11px;overflow-wrap:anywhere}
+    #sdStrength{width:100%;margin:5px 0;accent-color:#00b8df}
+    #sdProgress{width:100%;height:8px;margin:7px 0;accent-color:#00b8df}
+    #sdProgress[hidden]{display:none}
+    #sdProgressText{min-height:18px;font-size:12px;color:#d6e5eb;margin:0 0 6px}
+    #sdAiFeedback{padding:12px;border:1px solid #293a46;border-radius:13px;background:#0b141b}
+    #sdAiFeedback p{margin:5px 0}
+    #sdSaveOriginal{border-color:#00b8df}
+    #sdAiModes{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+    #sdAiModes button{margin:0}
+    #sdAiModes button[aria-pressed="true"]{background:#00b8df;color:#041116;border-color:#00b8df;font-weight:800}
+    #sdCloudNotice{padding:11px;border:1px solid #8d6827;border-radius:11px;background:#2b2111}
     #sdCloud:disabled{opacity:.45}
+    .sdSectionLabel{font-size:10px;font-weight:850;letter-spacing:.16em;color:#00b8df;text-transform:uppercase}
+    .sdOptionRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #293a46}
+    .sdOptionRow:last-child{border-bottom:0}
+    #sdDownload{width:100%;border-color:#00b8df}
+    @media(min-width:620px){#sdGrid{grid-template-columns:repeat(5,minmax(0,1fr))}}
   `;
   document.head.append(style);
   const anchor = $('see')?.parentElement || $('modes');
@@ -29,46 +48,55 @@
   const panel = document.createElement('section');
   panel.id = 'sdLab';
   panel.innerHTML = `
-    <button id="sdToggle" type="button">▣ Galería de tarjeta SD</button>
+    <button id="sdToggle" type="button">▣ Abrir galería de tarjeta SD</button>
     <div id="sdContent" hidden>
+      <div class="sdSectionLabel">Biblioteca de la cámara</div>
       <p class="sdMuted" id="sdStatus">Conecta la GoPro para consultar su tarjeta SD.</p>
-      <button id="sdReload" type="button">Actualizar galería</button>
+      <button id="sdReload" type="button">↻ Actualizar fotografías</button>
       <div id="sdGrid"></div>
-      <p id="sdSelected" class="sdMuted">Selecciona una fotografía.</p>
-      <img id="sdPreview" hidden alt="Fotografía original">
+      <p id="sdSelected" class="sdMuted">Selecciona una fotografía para comenzar.</p>
+      <div class="sdSectionLabel">Vista comparativa · antes / después</div>
+      <div class="sdCompare">
+        <span class="sdCompareBadge">ORIGINAL / RESULTADO</span>
+        <img id="sdPreview" hidden alt="Fotografía original">
+        <img id="sdResult" hidden alt="Fotografía mejorada">
+      </div>
+      <div id="sdCompareControl"><span>Original</span><input id="sdCompareRange" type="range" min="0" max="100" value="100"><span>Mejora</span></div>
+      <div class="sdSectionLabel">Motor de procesamiento</div>
       <div id="sdAiModes" role="group" aria-label="Motor de mejora">
-        <button id="sdModeLocal" type="button" aria-pressed="true">IA local</button>
-        <button id="sdModeCloud" type="button" aria-pressed="false">IA en nube</button>
+        <button id="sdModeLocal" type="button" aria-pressed="true">IA local · privada</button>
+        <button id="sdModeCloud" type="button" aria-pressed="false">IA nube · opcional</button>
       </div>
       <div id="sdCloudNotice" hidden>
-        <p class="sdMuted">La fotografía se enviará a Hugging Face para procesarla con Retinexformer. El servicio gratuito tiene colas y límites variables. No uses este modo con fotos privadas.</p>
-        <label class="sdMuted"><input id="sdCloudConsent" type="checkbox"> Autorizo enviar esta fotografía a Hugging Face para procesarla.</label>
+        <p class="sdMuted">Retinexformer enviará la fotografía a Hugging Face. El servicio gratuito puede tener colas y límites. No uses este modo con imágenes privadas o sensibles.</p>
+        <label class="sdOptionRow"><span class="sdMuted">Autorizo el envío de esta fotografía</span><input id="sdCloudConsent" type="checkbox"></label>
       </div>
       <div id="sdActions">
         <button id="sdQuick" type="button" disabled>Mejora rápida</button>
-        <button id="sdAi" type="button" disabled>Mejorar local</button>
-        <button id="sdCloud" type="button" disabled hidden>Mejorar en nube</button>
-        <button id="sdSave" type="button" disabled>Guardar mejorada</button>
-        <button id="sdReset" type="button" disabled>Ver original</button>
-        <button id="sdSaveOriginal" type="button" disabled>Guardar original</button>
+        <button id="sdAi" type="button" disabled>Restaurar con NAFNet</button>
+        <button id="sdCloud" type="button" disabled hidden>Procesar en nube</button>
+        <button id="sdSave" type="button" disabled>Guardar resultado</button>
+        <button id="sdReset" type="button" disabled>Mostrar original</button>
+        <button id="sdSaveOriginal" type="button" disabled>Exportar original</button>
       </div>
-      <label class="sdMuted" for="sdStrength">Intensidad de IA: <span id="sdStrengthValue">60%</span></label>
+      <div class="sdSectionLabel">Ajuste de restauración</div>
+      <label for="sdStrength">Intensidad IA <b id="sdStrengthValue">60%</b></label>
       <input id="sdStrength" type="range" min="25" max="70" step="5" value="60">
       <div id="sdAiFeedback">
         <progress id="sdProgress" max="100" value="0" hidden></progress>
-        <p id="sdProgressText" class="sdMuted" hidden></p>
-        <p class="sdMuted" id="sdAiStatus">NAFNet: modelo no descargado. Descarga inicial de 117 MB; no requiere conexión con la cámara. Las fotografías nunca se envían a Internet.</p>
+        <p id="sdProgressText" hidden></p>
+        <p class="sdMuted" id="sdAiStatus">NAFNet: modelo aún no descargado. Descarga inicial de 117 MB; después trabaja sin Internet y sin subir fotografías.</p>
       </div>
-      <label class="sdMuted"><input id="sdDocumentMode" type="checkbox"> Modo Documento (sin cambios de color; conserva original y SHA-256)</label>
-      <label class="sdMuted"><input id="sdFisheye" type="checkbox"> Corregir ojo de pez (experimental)</label>
-      <button id="sdDownload" type="button">Descargar modelo NAFNet (117 MB)</button>
-      <p class="sdMuted">La descarga necesita Internet, pero no requiere estar conectado a la GoPro. Si estás en el Wi-Fi de la cámara, la app intentará usar datos móviles sin desconectarla. Si se interrumpe, podrás reanudarla.</p>
-      <img id="sdResult" hidden alt="Fotografía mejorada">
-      <p class="sdMuted">NAFNet reduce ruido con IA local. Después aplica una curva tonal suave para levantar sombras y proteger luces. No genera ni sustituye objetos. El original de la SD permanece intacto.</p>
+      <div class="sdOptionRow"><label class="sdMuted" for="sdDocumentMode">Modo Documento · conservar color</label><input id="sdDocumentMode" type="checkbox"></div>
+      <div class="sdOptionRow"><label class="sdMuted" for="sdFisheye">Corrección ojo de pez · experimental</label><input id="sdFisheye" type="checkbox"></div>
+      <button id="sdDownload" type="button">Descargar modelo NAFNet · 117 MB</button>
+      <p class="sdMuted">La descarga del modelo requiere Internet. Si estás conectado al Wi-Fi de la GoPro, la app intentará usar datos móviles y restaurar la conexión con la cámara al terminar.</p>
+      <p class="sdMuted">NAFNet reduce ruido localmente. Retinexformer mejora escenas oscuras mediante nube. El original de la SD no se modifica; compara siempre el resultado antes de guardarlo.</p>
     </div>`;
   anchor.after(panel);
 
   const status=$('sdStatus'), grid=$('sdGrid'), preview=$('sdPreview'), result=$('sdResult');
+  $('sdCompareRange').oninput=()=>{result.style.opacity=String(Number($('sdCompareRange').value)/100);};
   let selected=null, sourceImage=null, sourceBlob=null, processedCanvas=null, cloudBlob=null, selectedName='gopro.jpg', resultMode='none', aiMode='local';
 
   function imageUrl(path) {
@@ -133,7 +161,7 @@
   };
   window.onAiDone = (dataUrl, name) => {
     result.src=dataUrl;
-    result.hidden=false;
+    result.hidden=false; $('sdCompareRange').value=100; result.style.opacity='1';
     resultMode='ai';
     $('sdSave').disabled=false;
     $('sdAi').disabled=false;$('sdCloud').disabled=!sourceBlob;
@@ -155,7 +183,7 @@
 
   async function loadGallery() {
     grid.replaceChildren(); selected=null; sourceImage=null; sourceBlob=null; processedCanvas=null; cloudBlob=null; resultMode='none';
-    preview.hidden=true; result.hidden=true;
+    preview.hidden=true; result.hidden=true; $('sdCompareRange').value=100; result.style.opacity='1';
     $('sdQuick').disabled=$('sdAi').disabled=$('sdSave').disabled=$('sdReset').disabled=$('sdSaveOriginal').disabled=true;
     status.textContent='Consultando archivos de la GoPro…';
     updateAiState();
@@ -183,7 +211,7 @@
 
   async function selectPhoto(file){
     selected=file; selectedName=file.name; processedCanvas=null; cloudBlob=null; resultMode='none'; result.hidden=true;
-    preview.hidden=false; preview.src=imageUrl(file.path);
+    preview.hidden=false; preview.src=imageUrl(file.path); $('sdCompareRange').value=0; result.style.opacity='0';
     $('sdSelected').textContent='Cargando '+file.name+'…';
     $('sdSave').disabled=true;
     try{
@@ -216,7 +244,7 @@
     for(let i=0;i<base.data.length;i+=4)for(let k=0;k<3;k++)
       base.data[i+k]=Math.max(0,Math.min(255,base.data[i+k]+(base.data[i+k]-blur.data[i+k])*.18));
     ctx.putImageData(base,0,0);
-    processedCanvas=c;result.src=c.toDataURL('image/jpeg',.96);result.hidden=false;
+    processedCanvas=c;result.src=c.toDataURL('image/jpeg',.96);result.hidden=false;$('sdCompareRange').value=100;result.style.opacity='1';
     resultMode='quick';$('sdSave').disabled=false;status.textContent='Mejora rápida aplicada. No es IA.';
   }
 
@@ -260,7 +288,7 @@
       cloudCanvas.getContext('2d').drawImage(cloudBitmap,0,0);cloudBitmap.close();
       cloudBlob=await new Promise((resolve,reject)=>cloudCanvas.toBlob(
         blob=>blob?resolve(blob):reject(new Error('No se pudo preparar el resultado de nube.')),'image/jpeg',.97));
-      result.src=URL.createObjectURL(cloudBlob);result.hidden=false;
+      result.src=URL.createObjectURL(cloudBlob);result.hidden=false;$('sdCompareRange').value=100;result.style.opacity='1';
       resultMode='cloud';$('sdSave').disabled=false;
       showProgress(100,'Retinexformer terminó. Compara el resultado antes de guardarlo.');
       $('sdAiStatus').textContent='Mejora en nube terminada. Modelo Retinexformer · Hugging Face ZeroGPU.';
