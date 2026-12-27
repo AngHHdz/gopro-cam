@@ -24,6 +24,7 @@ import android.webkit.*;
 import java.io.*;
 import java.net.*;
 import java.util.HashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
     static final String HOST = "appassets.androidplatform.net";
@@ -320,6 +321,7 @@ public class MainActivity extends Activity {
     }
 
     private volatile Bitmap pendingAiBitmap;
+    private final AtomicBoolean aiDownloadRunning = new AtomicBoolean(false);
 
     private void runJs(String expression) {
         if (web != null) runOnUiThread(() -> web.evaluateJavascript(expression, null));
@@ -331,13 +333,21 @@ public class MainActivity extends Activity {
     }
 
     @JavascriptInterface public void downloadAiModel() {
+        if (!aiDownloadRunning.compareAndSet(false, true)) {
+            reportAiProgress(1, "La descarga de NAFNet ya está en curso…");
+            return;
+        }
+        reportAiProgress(1, "Preparando descarga de NAFNet (117 MB)…");
         new Thread(() -> {
             try {
                 new LocalAiEnhancer(this).downloadModel(this::reportAiProgress);
                 runJs("window.onAiModelReady && window.onAiModelReady()");
             } catch (Exception e) {
                 runJs("window.onAiError && window.onAiError(" +
-                    JSONObject.quote("No se pudo instalar NAFNet: " + e.getMessage()) + ")");
+                    JSONObject.quote("No se pudo instalar NAFNet: " + e.getClass().getSimpleName() +
+                    ": " + (e.getMessage() == null ? "sin detalle" : e.getMessage())) + ")");
+            } finally {
+                aiDownloadRunning.set(false);
             }
         }, "NAFNet-Download").start();
     }
