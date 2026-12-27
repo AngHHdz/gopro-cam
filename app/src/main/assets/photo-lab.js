@@ -13,7 +13,7 @@
     .sdMuted{font-size:12px;color:#a9bdc7;line-height:1.45}
     #sdStrength{width:100%;margin:8px 0}
     #sdProgress{width:100%;height:9px;margin:8px 0;accent-color:#19b7d2}
-    #sdProgress[hidden]{display:none}
+    #sdProgress[hidden]{display:none}#sdDownload:disabled{opacity:.8;cursor:wait}#sdProgressText{min-height:18px;font-weight:600}
     #sdProgressText{font-size:12px;color:#a9bdc7;margin:0 0 8px}
   `;
   document.head.append(style);
@@ -74,12 +74,20 @@
   function hideProgress() {
     $('sdProgress').hidden=true; $('sdProgressText').hidden=true;
   }
-  window.onAiProgress = (percent,message) => showProgress(percent,message,false);
+  let modelDownloadRunning=false;
+  window.onAiProgress = (percent,message) => {
+    showProgress(percent,message,false);
+    if(modelDownloadRunning && percent>1 && percent<100)
+      $('sdDownload').textContent='Descargando NAFNet · '+percent+'%';
+  };
   window.onAiStatus = message => {
     $('sdStatus').textContent=message;
     $('sdAiStatus').textContent=message;
   };
   window.onAiModelReady = () => {
+    modelDownloadRunning=false;
+    $('sdDownload').disabled=false;
+    $('sdDownload').textContent='Modelo instalado';
     $('sdProgress').value=100;
     $('sdProgressText').textContent='Modelo instalado y listo.';
     updateAiState();
@@ -87,8 +95,10 @@
     setTimeout(hideProgress,1800);
   };
   window.onAiError = message => {
+    modelDownloadRunning=false;
     $('sdStatus').textContent=message;
     $('sdDownload').disabled=false;
+    $('sdDownload').textContent='Reintentar descarga NAFNet';
     $('sdAi').disabled=!sourceImage || !Android.aiReady();
     showProgress(0,message);
     updateAiState();
@@ -202,9 +212,22 @@
   $('sdQuick').onclick=quickEnhance;
   $('sdAi').onclick=runAi;
   $('sdDownload').onclick=()=>{
-    if(confirm('Descargar el modelo NAFNet de aproximadamente 117 MB. La descarga utiliza Internet; las fotografías no se suben. ¿Continuar?')){
-      $('sdDownload').disabled=true;
+    if(modelDownloadRunning)return;
+    if(!window.Android || typeof Android.downloadAiModel!=='function'){
+      showProgress(0,'Error: el puente Android no está disponible. Cierra y vuelve a abrir la aplicación.');
+      return;
+    }
+    modelDownloadRunning=true;
+    $('sdDownload').disabled=true;
+    $('sdDownload').textContent='Preparando descarga…';
+    showProgress(0,'Iniciando descarga de NAFNet (117 MB). No cierres la aplicación…');
+    try {
       Android.downloadAiModel();
+    } catch(e) {
+      modelDownloadRunning=false;
+      $('sdDownload').disabled=false;
+      $('sdDownload').textContent='Reintentar descarga NAFNet';
+      showProgress(0,'No se pudo iniciar la descarga: '+(e.message||e));
     }
   };
   $('sdStrength').oninput=()=>{$('sdStrengthValue').textContent=$('sdStrength').value+'%';};
