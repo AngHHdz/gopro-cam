@@ -104,9 +104,9 @@
     $('sdAiStatus').textContent=message;
     $('sdDownload').disabled=false;
     $('sdDownload').textContent='Reintentar descarga NAFNet';
+    updateAiState();
     $('sdAi').disabled=!sourceImage || !Android.aiReady();
     showProgress(0,message);
-    updateAiState();
   };
   window.onAiDone = (dataUrl, name) => {
     result.src=dataUrl;
