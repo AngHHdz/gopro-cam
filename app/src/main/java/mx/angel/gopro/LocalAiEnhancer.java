@@ -234,16 +234,16 @@ public final class LocalAiEnhancer {
         List<Integer> xs = starts(width), ys = starts(height);
         int total = xs.size() * ys.size(), done = 0;
         float[] input = new float[3 * TILE * TILE];
+        short[] blendWeights = new short[width * height];
+
         for (int yi = 0; yi < ys.size(); yi++) {
             int y0 = ys.get(yi);
-            int top = yi == 0 ? 0 : (ys.get(yi - 1) + TILE + y0) / 2 - y0;
-            int bottom = yi == ys.size() - 1 ? Math.min(TILE, height - y0)
-                : (y0 + TILE + ys.get(yi + 1)) / 2 - y0;
+            int overlapTop = yi == 0 ? 0 : Math.max(0, TILE - (y0 - ys.get(yi - 1)));
+            int overlapBottom = yi == ys.size() - 1 ? 0 : Math.max(0, TILE - (ys.get(yi + 1) - y0));
             for (int xi = 0; xi < xs.size(); xi++) {
                 int x0 = xs.get(xi);
-                int left = xi == 0 ? 0 : (xs.get(xi - 1) + TILE + x0) / 2 - x0;
-                int right = xi == xs.size() - 1 ? Math.min(TILE, width - x0)
-                    : (x0 + TILE + xs.get(xi + 1)) / 2 - x0;
+                int overlapLeft = xi == 0 ? 0 : Math.max(0, TILE - (x0 - xs.get(xi - 1)));
+                int overlapRight = xi == xs.size() - 1 ? 0 : Math.max(0, TILE - (xs.get(xi + 1) - x0));
 
                 for (int y = 0; y < TILE; y++) {
                     int sy = Math.min(height - 1, y0 + y);
@@ -261,55 +261,56 @@ public final class LocalAiEnhancer {
                         FloatBuffer.wrap(input), new long[]{1, 3, TILE, TILE});
                      OrtSession.Result result = session.run(Collections.singletonMap("input", tensor))) {
                     OnnxTensor outTensor = (OnnxTensor) result.get(0);
+                    long[] shape = outTensor.getInfo().getShape();
+                    if (shape.length != 4 || shape[0] != 1 || shape[1] != 3 ||
+                            shape[2] != TILE || shape[3] != TILE)
+                        throw new IOException("Salida NAFNet inesperada: " + Arrays.toString(shape));
                     FloatBuffer out = outTensor.getFloatBuffer();
                     out.rewind();
-                    for (int ty = top; ty < bottom; ty++) {
+                    for (int ty = 0; ty < Math.min(TILE, height - y0); ty++) {
                         int gy = y0 + ty;
-                        if (gy >= height) continue;
-                        for (int tx = left; tx < right; tx++) {
+                        for (int tx = 0; tx < Math.min(TILE, width - x0); tx++) {
                             int gx = x0 + tx;
-                            if (gx >= width) continue;
                             int i = ty * TILE + tx;
-                            float r = clamp(out.get(i));
-                            float g = clamp(out.get(TILE * TILE + i));
-                            float b = clamp(out.get(2 * TILE * TILE + i));
+                            float r = out.get(i), g = out.get(TILE * TILE + i), b = out.get(2 * TILE * TILE + i);
+                            if (!Float.isFinite(r) || !Float.isFinite(g) || !Float.isFinite(b)) continue;
+                            r = clamp(r); g = clamp(g); b = clamp(b);
+
+                            // Feather adjacent tiles instead of selecting a hard seam.
+                            float wx = 1f, wy = 1f;
+                            if (overlapLeft > 0 && tx < overlapLeft)
+                                wx = Math.min(wx, (tx + 1f) / (overlapLeft + 1f));
+                            if (overlapRight > 0 && tx >= TILE - overlapRight)
+                                wx = Math.min(wx, (TILE - tx) / (overlapRight + 1f));
+                            if (overlapTop > 0 && ty < overlapTop)
+                                wy = Math.min(wy, (ty + 1f) / (overlapTop + 1f));
+                            if (overlapBottom > 0 && ty >= TILE - overlapBottom)
+                                wy = Math.min(wy, (TILE - ty) / (overlapBottom + 1f));
+                            int weight = Math.max(1, Math.round(wx * wy * 1024f));
                             int oi = gy * width + gx;
-                            int old = original[oi];
-                            int or = (old >> 16) & 255, og = (old >> 8) & 255, ob = old & 255;
-                            // Blend primarily luminance. Chroma is kept close to the source and
-                            // reduced only in smooth areas, preventing colored halos at object edges.
-                            float rr=or, gg=og, bb=ob;
-                            float srcY=.299f*rr+.587f*gg+.114f*bb;
-                            float aiY=.299f*(r*255)+.587f*(g*255)+.114f*(b*255);
-                            float srcCb=128f-.168736f*rr-.331264f*gg+.5f*bb;
-                            float srcCr=128f+.5f*rr-.418688f*gg-.081312f*bb;
-                            float aiCb=128f-.168736f*(r*255)-.331264f*(g*255)+.5f*(b*255);
-                            float aiCr=128f+.5f*(r*255)-.418688f*(g*255)-.081312f*(b*255);
-                            float blend=documentMode
-                                ? Math.min(0.30f, Math.max(0.15f, strengthPercent/100.0f*.40f))
-                                : Math.max(0.25f, Math.min(0.70f, strengthPercent/100.0f));
-                            float edgeProtect=1.0f;
-                            if(gx>0 && gx<width-1 && gy>0 && gy<height-1) {
-                                float gxEdge=Math.abs(luma(original[oi-1])-luma(original[oi+1]));
-                                float gyEdge=Math.abs(luma(original[oi-width])-luma(original[oi+width]));
-                                edgeProtect=clamp(1.0f-Math.max(gxEdge,gyEdge)*5.0f);
+                            int oldWeight = blendWeights[oi] & 0xffff;
+                            int nr = Math.round(r * 255f), ng = Math.round(g * 255f), nb = Math.round(b * 255f);
+                            if (oldWeight == 0) {
+                                denoised[oi] = Color.rgb(nr, ng, nb);
+                            } else {
+                                int old = denoised[oi], totalWeight = oldWeight + weight;
+                                int rr = (((old >> 16) & 255) * oldWeight + nr * weight) / totalWeight;
+                                int gg = (((old >> 8) & 255) * oldWeight + ng * weight) / totalWeight;
+                                int bb = ((old & 255) * oldWeight + nb * weight) / totalWeight;
+                                denoised[oi] = Color.rgb(rr, gg, bb);
                             }
-                            float chromaBlend=documentMode ? 0f : blend*.16f*edgeProtect;
-                            float yy=srcY+(aiY-srcY)*blend;
-                            float cb=srcCb+(aiCb-srcCb)*chromaBlend;
-                            float cr=srcCr+(aiCr-srcCr)*chromaBlend;
-                            denoised[oi]=Color.rgb(
-                                clamp8(yy+1.402f*(cr-128f)),
-                                clamp8(yy-.344136f*(cb-128f)-.714136f*(cr-128f)),
-                                clamp8(yy+1.772f*(cb-128f)));
+                            blendWeights[oi] = (short)Math.min(65535, oldWeight + weight);
                         }
                     }
                 }
                 done++;
                 progress.update(done * 85 / total,
-                    "Reducción de ruido IA: " + (done * 85 / total) + "% · bloque " + done + "/" + total);
+                    "NAFNet: " + (done * 85 / total) + "% · bloque " + done + "/" + total + " · fusionando bordes");
             }
         }
+        for (int i = 0; i < denoised.length; i++)
+            if (blendWeights[i] == 0) denoised[i] = original[i];
+        Arrays.fill(blendWeights, (short)0);
 
         // Spatially adaptive shadow lift: a coarse illumination map boosts dark
         // regions while protecting bright windows and highlights in other parts.
