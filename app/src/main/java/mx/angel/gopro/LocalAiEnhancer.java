@@ -369,6 +369,9 @@ public final class LocalAiEnhancer {
         }
         Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         result.setPixels(original, 0, width, 0, 0, width, height);
+        // Reuse the already allocated pixel buffers to avoid another full-frame
+        // allocation on high-resolution GoPro photos.
+        ImageQualityGuard.apply(source, result, strengthPercent, original, denoised);
         Arrays.fill(original, 0);
         Arrays.fill(denoised, 0);
         if (fisheye && !documentMode) {
