@@ -84,7 +84,7 @@
     $('sdCloudNotice').hidden=aiMode!=='cloud';
     $('sdModeLocal').setAttribute('aria-pressed',aiMode==='local'?'true':'false');
     $('sdModeCloud').setAttribute('aria-pressed',aiMode==='cloud'?'true':'false');
-    $('sdDownload').hidden=ready;
+    $('sdDownload').hidden=ready || aiMode==='cloud';
     $('sdAiStatus').textContent=aiMode==='cloud'
       ? 'Nube seleccionada: Retinexformer. La fotografía solo se sube al marcar la autorización y pulsar Mejorar en nube.'
       : (ready
@@ -128,6 +128,7 @@
     $('sdDownload').textContent='Reintentar descarga NAFNet';
     updateAiState();
     $('sdAi').disabled=!sourceImage || !Android.aiReady();
+    $('sdCloud').disabled=!sourceBlob;
     showProgress(0,message);
   };
   window.onAiDone = (dataUrl, name) => {
@@ -135,7 +136,7 @@
     result.hidden=false;
     resultMode='ai';
     $('sdSave').disabled=false;
-    $('sdAi').disabled=false;
+    $('sdAi').disabled=false;$('sdCloud').disabled=!sourceBlob;
     $('sdAiStatus').textContent='Mejora neuronal terminada. La vista previa es reducida; al guardar se conserva la resolución original.';
     $('sdProgress').value=100;
     $('sdProgressText').textContent='Procesamiento terminado.';
@@ -251,8 +252,14 @@
       const resolvedUrl=new URL(outputUrl,'https://caiyuanhao-retinexformer.hf.space/').href;
       const imageResponse=await fetch(resolvedUrl);
       if(!imageResponse.ok)throw new Error('No se pudo descargar el resultado HTTP '+imageResponse.status);
-      cloudBlob=await imageResponse.blob();
-      if(!cloudBlob.type.startsWith('image/'))throw new Error('El servidor no devolvió un archivo de imagen.');
+      const rawCloudBlob=await imageResponse.blob();
+      if(!rawCloudBlob.type.startsWith('image/'))throw new Error('El servidor no devolvió un archivo de imagen.');
+      const cloudBitmap=await createImageBitmap(rawCloudBlob);
+      const cloudCanvas=document.createElement('canvas');
+      cloudCanvas.width=cloudBitmap.width;cloudCanvas.height=cloudBitmap.height;
+      cloudCanvas.getContext('2d').drawImage(cloudBitmap,0,0);cloudBitmap.close();
+      cloudBlob=await new Promise((resolve,reject)=>cloudCanvas.toBlob(
+        blob=>blob?resolve(blob):reject(new Error('No se pudo preparar el resultado de nube.')),'image/jpeg',.97));
       result.src=URL.createObjectURL(cloudBlob);result.hidden=false;
       resultMode='cloud';$('sdSave').disabled=false;
       showProgress(100,'Retinexformer terminó. Compara el resultado antes de guardarlo.');
