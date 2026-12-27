@@ -483,11 +483,11 @@ public class MainActivity extends Activity {
 
     private Uri publishImageBytes(byte[] data, String name, String relativePath) throws Exception {
         ContentValues values = new ContentValues();
-        values.put(MediaStore.Images.Media.DISPLAY_NAME, name.replaceAll("[^A-Za-z0-9_.-]", "_"));
-        values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-        values.put(MediaStore.Images.Media.RELATIVE_PATH, relativePath);
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name.replaceAll("[^A-Za-z0-9_.-]", "_"));
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-            values.put(MediaStore.Images.Media.IS_PENDING, 1);
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
         if (uri == null) throw new IOException("Android no permitió crear la fotografía en Galería.");
         try (OutputStream out = getContentResolver().openOutputStream(uri, "w")) {
@@ -496,7 +496,7 @@ public class MainActivity extends Activity {
             out.flush();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentValues ready = new ContentValues();
-                ready.put(MediaStore.Images.Media.IS_PENDING, 0);
+                ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 getContentResolver().update(uri, ready, null, null);
             }
         } catch (Exception e) {
