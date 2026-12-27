@@ -34,6 +34,8 @@ function button(box,text,on,fn){const b=document.createElement('button');b.textC
 async function refresh(){
   st=await (await get(G+'/status')).json();
   mode=+st.status['43'];
+  rec=+st.status['10']===1;
+  $('shot').className=rec?'rec':'';
   if(!info){info=await (await get(G)).json();view=mode}
   draw();
 }
@@ -71,7 +73,7 @@ $('see').onclick=()=>{viendo=!viendo;$('see').textContent=viendo?'Ocultar cámar
 $('shot').onclick=async()=>{
   if(busy)return;busy=true;
   try{
-    if(mode===1&&+st.status['44']!==1){
+    if(mode===1&&+st.status['44']===0){
       say('Tomando foto…');const before=await last();await cmd('shutter?p=1');
       let f=before;for(let i=0;i<30&&f===before;i++){await wait(1000);f=await last().catch(()=>before)}
       if(f===before)throw Error();
@@ -82,7 +84,7 @@ $('shot').onclick=async()=>{
       await cmd('shutter?p='+(rec?0:1));rec=!rec;$('shot').className=rec?'rec':'';
       say(rec?'Capturando (pulsa para detener)':'Guardado en la cámara');
     }
-  }catch{say('Falló. Revisa la conexión y la SD.')}
+  }catch(e){say('Falló: '+(e&&e.message?e.message:'revisa la conexión y la SD.'))}
   finally{busy=false}
 };
 
@@ -286,6 +288,29 @@ $('doc').onclick=async()=>{
   }catch(e){say('Falló la fusión: '+e.message)}
   finally{busy=false;if(viendo)Android.live(true)}
 };
+async function preparePhotoSingle(){
+  // HERO4 status 10 indicates active video encoding; status 8 is general busy,
+  // so never send a shutter-stop command for a still-photo processing operation.
+  if(+st.status['10']===1){
+    say('Deteniendo grabación de vídeo…');
+    await cmd('shutter?p=0');
+    for(let i=0;i<12;i++){
+      await wait(500); await refresh();
+      if(+st.status['10']!==1)break;
+    }
+  }
+  if(+st.status['10']===1)throw new Error('La GoPro sigue grabando. Pulsa el botón rojo para detenerla e inténtalo de nuevo.');
+  if(mode!==1){
+    say('Cambiando GoPro a modo Photo…');
+    await cmd('mode?p=1');await wait(700);await refresh();
+  }
+  if(+st.status['44']!==0){
+    say('Seleccionando Photo > Single…');
+    await cmd('sub_mode?mode=1&sub_mode=0');await wait(700);await refresh();
+  }
+  view=1;draw();rec=+st.status['10']===1;$('shot').className=rec?'rec':'';
+  if(mode!==1||+st.status['44']!==0)throw new Error('No se pudo confirmar Photo > Single. Revisa el modo en la cámara.');
+}
 let online=false,checking=false;
 async function check(force){
   if(checking||busy)return;checking=true;
@@ -295,9 +320,15 @@ async function check(force){
       if(!connection.startsWith('Wi-Fi de GoPro detectado'))
         throw new Error(connection);
       await refresh();
+      await preparePhotoSingle();
       const clock=Android.syncCameraClock();
-      say(clock);
-    } else await get(G+'/status');
+      say('Conectada · Photo > Single. '+clock);
+    } else {
+      st=await (await get(G+'/status')).json();
+      mode=+st.status['43'];
+      rec=+st.status['10']===1;
+      $('shot').className=rec?'rec':'';
+    }
     online=true;
   }catch(e){
     online=false;rec=false;$('shot').className='';
