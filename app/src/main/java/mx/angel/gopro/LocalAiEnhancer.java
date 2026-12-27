@@ -47,6 +47,50 @@ public final class LocalAiEnhancer {
             : "NAFNet no instalado. Descarga inicial aproximada: 117 MB.";
     }
 
+    private Network findValidatedInternet(Progress progress) throws Exception {
+        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+        Network fallback = null;
+        for (Network n : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+            if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue;
+            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                progress.update(1, "Internet disponible por " +
+                    (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "Wi-Fi" :
+                     caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "datos móviles" : "otra red") + ".");
+                return n;
+            }
+            if (fallback == null) fallback = n;
+        }
+        if (fallback != null) {
+            progress.update(1, "Probando una red con acceso potencial a Internet…");
+            return fallback;
+        }
+
+        // La Wi-Fi de la GoPro no tiene Internet. Solicita temporalmente una ruta
+        // celular para descargar el modelo sin perder la conexión Wi-Fi con la cámara.
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final Network[] result = new Network[1];
+        final ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) {
+                result[0] = network;
+                latch.countDown();
+            }
+            @Override public void onUnavailable() { latch.countDown(); }
+        };
+        NetworkRequest request = new NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build();
+        try {
+            cm.requestNetwork(request, callback, 20000);
+            if (!latch.await(21, java.util.concurrent.TimeUnit.SECONDS) || result[0] == null)
+                throw new IOException("No hay Internet disponible. Conecta el teléfono a una Wi-Fi con Internet o activa datos móviles. La conexión con la GoPro puede mantenerse por Wi-Fi.");
+            return result[0];
+        } finally {
+            try { cm.unregisterNetworkCallback(callback); } catch (Exception ignored) { }
+        }
+    }
+
     public void downloadModel(Progress progress) throws Exception {
         File target = modelFile();
         if (target.isFile() && target.length() == MODEL_BYTES &&
@@ -56,35 +100,44 @@ public final class LocalAiEnhancer {
             ensureSession(progress);
             return;
         }
-        if (target.exists()) target.delete();
+
         File partial = new File(context.getFilesDir(), MODEL_NAME + ".part");
-        if (partial.exists()) partial.delete();
-
-        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
-        Network internet = null;
-        for (Network n : cm.getAllNetworks()) {
-            NetworkCapabilities caps = cm.getNetworkCapabilities(n);
-            if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                    internet = n; break;
-                }
-                if (internet == null) internet = n;
-            }
-        }
-        if (internet == null) throw new IOException("No hay una red con acceso a Internet para descargar el modelo.");
-
-        HttpURLConnection c = (HttpURLConnection) internet.openConnection(new URL(MODEL_URL));
-        c.setConnectTimeout(20000);
-        c.setReadTimeout(60000);
-        c.setInstanceFollowRedirects(true);
-        c.setRequestProperty("User-Agent", "GoPro-Cam-Android/1.2");
+        Network internet = findValidatedInternet(progress);
+        HttpURLConnection c = null;
         try {
+            long offset = partial.isFile() ? partial.length() : 0L;
+            if (offset >= MODEL_BYTES) {
+                partial.delete();
+                offset = 0L;
+            }
+            progress.update(2, offset > 0
+                ? "Reanudando descarga NAFNet desde " + (offset / 1048576) + " MB…"
+                : "Conectando con el servidor de NAFNet…");
+
+            c = (HttpURLConnection) internet.openConnection(new URL(MODEL_URL));
+            c.setConnectTimeout(30000);
+            c.setReadTimeout(120000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", "GoPro-Cam-Android/1.7");
+            c.setRequestProperty("Accept-Encoding", "identity");
+            if (offset > 0) c.setRequestProperty("Range", "bytes=" + offset + "-");
+
             int code = c.getResponseCode();
-            if (code != 200) throw new IOException("Descarga del modelo: HTTP " + code);
+            boolean append = offset > 0 && code == HttpURLConnection.HTTP_PARTIAL;
+            if (code != HttpURLConnection.HTTP_OK && !append)
+                throw new IOException("Servidor del modelo respondió HTTP " + code +
+                    (code == 403 || code == 429 ? ". Intenta otra red o vuelve a intentar más tarde." : "."));
+
+            if (offset > 0 && !append) {
+                partial.delete();
+                offset = 0L;
+                progress.update(3, "El servidor reinició la descarga; comenzando desde cero…");
+            }
+
+            long total = offset;
             try (InputStream in = new BufferedInputStream(c.getInputStream());
-                 OutputStream out = new BufferedOutputStream(new FileOutputStream(partial))) {
+                 OutputStream out = new BufferedOutputStream(new FileOutputStream(partial, append))) {
                 byte[] buffer = new byte[256 * 1024];
-                long total = 0;
                 int last = -1;
                 long started = System.currentTimeMillis();
                 for (int n; (n = in.read(buffer)) != -1;) {
@@ -94,28 +147,36 @@ public final class LocalAiEnhancer {
                     if (pct != last) {
                         last = pct;
                         long elapsed = Math.max(1, System.currentTimeMillis() - started);
-                        long rate = total * 1000L / elapsed;
+                        long rate = (total - offset) * 1000L / elapsed;
                         long remaining = rate > 0 ? (MODEL_BYTES - total) / rate : 0;
                         progress.update(pct, "Descargando NAFNet: " + pct + "% · " +
                             (total / 1048576) + "/112 MB · " + remaining + " s restantes");
                     }
                 }
                 out.flush();
-                if (total != MODEL_BYTES)
-                    throw new IOException("Tamaño inesperado del modelo: " + total + " bytes.");
             }
+
+            if (partial.length() != MODEL_BYTES)
+                throw new IOException("Descarga incompleta: " + (partial.length() / 1048576) +
+                    " MB de 112 MB. Pulsa Descargar modelo para reanudarla.");
+
+            progress.update(99, "Descarga terminada. Verificando SHA-256…");
             String actual = sha256(partial);
-            if (!MODEL_SHA256.equals(actual))
-                throw new IOException("La verificación SHA-256 falló. Se descartó la descarga.");
+            if (!MODEL_SHA256.equals(actual)) {
+                partial.delete();
+                throw new IOException("La verificación SHA-256 falló. Se descartó el archivo; vuelve a descargarlo.");
+            }
+            if (target.exists() && !target.delete())
+                throw new IOException("No se pudo reemplazar el modelo anterior.");
             if (!partial.renameTo(target))
                 throw new IOException("No se pudo instalar el modelo en el almacenamiento privado.");
             verifiedThisProcess = true;
-            progress.update(100, "Modelo verificado. Preparando motor IA…");
+            progress.update(100, "Modelo descargado y verificado. Inicializando NAFNet…");
             ensureSession(progress);
             progress.update(100, "NAFNet listo para procesar fotografías.");
         } finally {
-            c.disconnect();
-            if (partial.exists()) partial.delete();
+            if (c != null) c.disconnect();
+            // Conserva el archivo .part si hubo un corte para permitir reanudar.
         }
     }
 
