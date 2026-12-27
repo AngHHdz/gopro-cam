@@ -1,29 +1,48 @@
-<!doctype html><html lang="es"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Cámara GoPro</title>
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#080d12"><title>GoPro Cam Studio</title>
 <style>
-:root{color-scheme:dark;--bg:#12202b;--fg:#eef4f6;--line:#35505f;--go:#19b5d8;--rec:#e8483f}
-body{margin:auto;max-width:520px;padding:12px;background:var(--bg);color:var(--fg);font:16px system-ui;text-align:center}
-button,select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:3px}
-button[aria-pressed=true]{background:var(--go);color:var(--bg)}
-#shot{width:84px;height:84px;border-radius:50%;border:6px solid var(--fg);background:var(--go);margin:12px}
-#shot.rec{background:var(--rec);border-radius:24px}
-#live,canvas{width:100%;border-radius:8px}
-label{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left}
-label select,label input{width:55%}
-summary{padding:10px;cursor:pointer}
-</style>
-<p><b id="link">○ Sin conexión</b> <button id="conn">Conectar</button></p>
-<p id="msg" role="status">Conectando…</p>
-<img id="live" alt="Vista en vivo" hidden>
-<p><button id="see">Ver cámara</button></p>
+:root{color-scheme:dark;--bg:#080d12;--surface:#111a22;--surface2:#17232d;--fg:#f3f7fa;--muted:#91a3af;--line:#293a46;--go:#00b8df;--go2:#008eaf;--rec:#ef493f;--radius:18px}
+*{box-sizing:border-box}body{margin:0 auto;max-width:760px;min-height:100vh;padding:env(safe-area-inset-top) 14px calc(24px + env(safe-area-inset-bottom));background:radial-gradient(ellipse at 50% -15%,#173443 0,transparent 45%),var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;text-align:left}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 2px 18px;gap:12px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:900;letter-spacing:.12em;font-size:15px}.brand-mark{width:34px;height:28px;border:3px solid var(--go);border-radius:8px 8px 11px 11px;display:grid;place-items:center;color:var(--go);font-size:10px;font-weight:900;transform:skew(-7deg)}
+.eyebrow{font-size:10px;letter-spacing:.18em;color:var(--go);font-weight:800;text-transform:uppercase}
+.connection{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}#link{font-size:12px}#conn{padding:7px 11px}
+main{display:grid;gap:13px}.panel{background:linear-gradient(145deg,rgba(23,35,45,.98),rgba(14,22,29,.98));border:1px solid var(--line);border-radius:var(--radius);padding:15px;box-shadow:0 12px 35px #0003}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}.panel-head h2{margin:2px 0 0;font-size:18px;letter-spacing:-.03em}
+#msg{margin:0 0 10px;color:var(--muted);font-size:12px;min-height:18px}
+#live{width:100%;aspect-ratio:16/9;object-fit:contain;background:#030609;border-radius:13px;border:1px solid #263743}
+button,select{font:inherit;color:var(--fg);background:var(--surface2);border:1px solid var(--line);border-radius:11px;padding:10px 13px;margin:3px;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
+button:active{transform:scale(.98)}button:disabled{opacity:.4;cursor:not-allowed}button[aria-pressed=true]{background:var(--go);color:#041116;border-color:var(--go);font-weight:800}
+#see{width:100%;margin:9px 0 0;border-color:#315364}#modes,#subs{display:flex;flex-wrap:wrap;gap:5px}#modes button,#subs button{flex:1 1 auto}
+.camera-controls{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px;margin-top:12px}
+#shot{width:76px;height:76px;border-radius:50%;border:5px solid #eaf2f5;background:var(--go);box-shadow:0 0 0 5px #00b8df22;margin:0;justify-self:center;padding:0}
+#shot.rec{background:var(--rec);border-radius:22px;box-shadow:0 0 0 5px #ef493f22}
+#doc{width:100%;margin:10px 0 0;border-color:#315364}
+details{background:#0c141b;border:1px solid var(--line);border-radius:13px;padding:0 12px;margin-top:10px}summary{padding:12px 0;cursor:pointer;font-weight:700}#sets{display:grid;gap:9px;padding-bottom:12px}
+label{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;color:var(--muted);font-size:12px}label select,label input{width:55%;accent-color:var(--go)}
+#edit{display:grid;gap:10px;margin-top:12px}#c{width:100%;height:auto;border-radius:12px;background:#030609}
+#presets,#sliders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}#sliders label{display:grid;gap:3px}#sliders input{width:100%}
+#apply,#save{background:var(--go);color:#041116;border-color:var(--go);font-weight:800}
+#sdLab{margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent}
+#sdToggle{width:100%;text-align:left;padding:16px;border-radius:var(--radius);background:linear-gradient(105deg,#07384a,#10232e);border:1px solid #17617a;font-weight:850;font-size:16px}
+#sdToggle:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--go);margin-right:10px;box-shadow:0 0 12px var(--go)}
+.sdMuted{color:var(--muted);font-size:12px;line-height:1.5}
+@media(min-width:620px){body{padding-left:22px;padding-right:22px}main{grid-template-columns:1fr 1fr}.camera-panel{grid-column:1/-1}}
+</style></head><body>
+<header><div class="brand"><span class="brand-mark">GP</span><div><div>GOPRO CAM</div><div class="eyebrow">CAMERA CONTROL · PHOTO LAB</div></div></div><div class="connection"><b id="link">○ Sin conexión</b><button id="conn" type="button">Conectar</button></div></header>
+<main>
+<section class="panel camera-panel"><div class="panel-head"><div><div class="eyebrow">01 / CAPTURA</div><h2>Control de cámara</h2></div></div>
+<p id="msg" role="status">Conectando…</p><img id="live" alt="Vista en vivo" hidden><button id="see" type="button">Ver cámara en vivo</button>
 <div id="modes"></div><div id="subs"></div>
-<button id="shot" aria-label="Disparar"></button><br><button id="doc">Foto documental (5 tomas)</button>
-<details><summary>Parámetros</summary><div id="sets"></div></details>
-<section id="edit" hidden>
-<canvas id="c"></canvas>
-<div id="presets"></div><div id="sliders"></div>
-<button id="apply">Aplicar</button><button id="orig">Ver original</button><button id="save">Guardar mejorada</button><button id="saveo">Guardar original</button>
+<div class="camera-controls"><div><div class="eyebrow">DISPARADOR</div><p class="sdMuted">Foto o grabación según el modo activo.</p></div><button id="shot" aria-label="Disparar"></button></div>
+<button id="doc" type="button">Foto documental · 5 tomas alineadas</button>
+<details><summary>Parámetros de cámara</summary><div id="sets"></div></details>
+<section id="edit" hidden><div class="eyebrow">EDICIÓN RÁPIDA</div><canvas id="c"></canvas><div id="presets"></div><div id="sliders"></div>
+<div><button id="apply">Aplicar ajustes</button><button id="orig">Ver original</button></div><div><button id="save">Guardar mejorada</button><button id="saveo">Guardar original</button></div></section>
 </section>
+<section class="panel"><div class="panel-head"><div><div class="eyebrow">02 / PROCESAMIENTO</div><h2>Laboratorio fotográfico</h2></div><span class="eyebrow">AI TOOLS</span></div><p class="sdMuted">Restaura ruido, mejora iluminación y compara el resultado antes de guardarlo.</p><div id="photoLabMount"></div></section>
+</main>
+<script>
 <script>
 const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t, wait=ms=>new Promise(r=>setTimeout(r,ms));
 const get=async p=>{const r=await fetch(p,{cache:'no-store'});if(!r.ok)throw Error(p);return r};
