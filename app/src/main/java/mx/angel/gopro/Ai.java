@@ -19,12 +19,20 @@ class Ai {
             for (int n; (n = in.read(b)) > 0; ) model.write(b, 0, n);
         }
         Bitmap src = BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
+        Bitmap full = src;
+        if (scale == 0) { /* rapido: la IA trabaja a media resolucion */
+            src = Bitmap.createScaledBitmap(full, full.getWidth() / 2, full.getHeight() / 2, true);
+            scale = 2;
+        }
         int w = src.getWidth(), h = src.getHeight(), k = 4 / scale;
         Bitmap out = Bitmap.createBitmap(w * scale, h * scale, Bitmap.Config.ARGB_8888);
-        new Canvas(out).drawBitmap(src, null, new Rect(0, 0, w * scale, h * scale), new Paint(Paint.FILTER_BITMAP_FLAG));
+        new Canvas(out).drawBitmap(full, null, new Rect(0, 0, w * scale, h * scale), new Paint(Paint.FILTER_BITMAP_FLAG));
         OrtEnvironment env = OrtEnvironment.getEnvironment();
         try (OrtSession.SessionOptions op = new OrtSession.SessionOptions()) {
-            op.setIntraOpNumThreads(4);
+            try {
+                op.addXnnpack(Collections.singletonMap("intra_op_num_threads", "4"));
+                op.setIntraOpNumThreads(1);
+            } catch (OrtException e) { op.setIntraOpNumThreads(4); }
             try (OrtSession s = env.createSession(model.toByteArray(), op)) {
                 float[] in = new float[3 * T * T];
                 int total = ((w + C - 1) / C) * ((h + C - 1) / C), done = 0;
@@ -43,13 +51,15 @@ class Ai {
                          OrtSession.Result r = s.run(Collections.singletonMap("x", t))) {
                         FloatBuffer o = ((OnnxTensor) r.get(0)).getFloatBuffer();
                         int W = T * 4;
+                        float[] a = new float[o.remaining()];
+                        o.get(a);
                         for (int j = 0; j < ch; j++) for (int i = 0; i < cw; i++) {
                             float R = 0, G = 0, B = 0;
                             for (int v = 0; v < k; v++) for (int u = 0; u < k; u++) {
                                 int q = (P * 4 + j * k + v) * W + P * 4 + i * k + u;
-                                R += o.get(q);
-                                G += o.get(W * W + q);
-                                B += o.get(2 * W * W + q);
+                                R += a[q];
+                                G += a[W * W + q];
+                                B += a[2 * W * W + q];
                             }
                             int c = base[j * cw + i];
                             float cr = Color.red(c), cg = Color.green(c), cb = Color.blue(c), n = 255f / (k * k);

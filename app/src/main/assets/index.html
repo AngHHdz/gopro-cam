@@ -29,7 +29,7 @@ progress{width:100%;accent-color:var(--go)}
 <div id="prog" hidden><progress id="barra" max="100" value="0"></progress><div id="pct" role="status"></div></div>
 <p><button id="ai">Mejorar con IA</button></p>
 <label>Fuerza IA<input type="range" id="str" min="0" max="100" value="85"></label>
-<label>Tamaño<select id="scale"><option value="1">Original</option><option value="2">x2 (mucho más lento)</option></select></label>
+<label>Tamaño<select id="scale"><option value="0">Rápida</option><option value="1">Calidad (lenta)</option><option value="2">x2 (mucho más lento)</option></select></label>
 <div id="presets"></div><div id="sliders"></div>
 <button id="apply">Aplicar</button><button id="orig">Ver original</button><button id="save">Guardar mejorada</button><button id="saveo">Guardar original</button>
 </section>
@@ -109,7 +109,7 @@ const presets={Natural:{con:10,sat:105,temp:0},Vívido:{con:30,sat:135,temp:0},C
 for(const k in presets) button('presets',k,false,()=>{set(presets[k]);apply()});
 button('presets','Auto',false,()=>{auto();apply()});
 let noise=4;
-function show(){const c=$('c');c.width=bmp.width;c.height=bmp.height;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(bmp,0,0);return x}
+function show(max){const c=$('c'),f=max?Math.min(1,max/bmp.width):1;c.width=Math.round(bmp.width*f);c.height=Math.round(bmp.height*f);const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(bmp,0,0,c.width,c.height);return x}
 function auto(){
   const w=bmp.width,h=bmp.height,p=show().getImageData(0,0,w,h).data,d=[];
   let sum=0,n=0;const L=i=>(p[i]*3+p[i+1]*6+p[i+2])/10;
@@ -123,11 +123,11 @@ function auto(){
 }
 function apply(){
   isAi=false;
-  say('Procesando…');setTimeout(()=>{process();say('Mejora aplicada')},50);
+  process(960);say('Vista previa (se guarda en resolución completa)');
 }
-function process(){
+function process(max){
   for(const k in names)v[k]=+$(k).value;
-  const c=$('c'),x=show(),w=c.width,h=c.height,N=w*h,img=x.getImageData(0,0,w,h),p=img.data;
+  const c=$('c'),x=show(max),w=c.width,h=c.height,N=w*h,img=x.getImageData(0,0,w,h),p=img.data;
   const avg=[0,0,0],hist=new Array(256).fill(0);
   for(let i=0;i<p.length;i+=4){for(let k=0;k<3;k++)avg[k]+=p[i+k];hist[(p[i]*3+p[i+1]*6+p[i+2])/10|0]++}
   const gray=(avg[0]+avg[1]+avg[2])/3;
@@ -146,7 +146,7 @@ function process(){
     Y[j]=y;U[j]=128+(b-y)*.564;V[j]=128+(r-y)*.713;
   }
   if(v.som){ /* sombras locales */
-    const s=32,gw=Math.ceil(w/s)+1,gh=Math.ceil(h/s)+1,sum=new Float32Array(gw*gh),num=new Float32Array(gw*gh);
+    const s=Math.max(8,w/100|0),gw=Math.ceil(w/s)+1,gh=Math.ceil(h/s)+1,sum=new Float32Array(gw*gh),num=new Float32Array(gw*gh);
     for(let j=0;j<N;j+=3){const q=Math.round((j/w|0)/s)*gw+Math.round(j%w/s);sum[q]+=Y[j];num[q]++}
     const G=sum.map((a,i)=>num[i]?a/num[i]:128);
     for(let j=0;j<N;j++){
@@ -191,6 +191,9 @@ const jpeg=()=>new Promise(r=>$('c').toBlob(r,'image/jpeg',.95));
 const nota=()=>'Procesada en GoPro Cam: '+Object.keys(names).map(k=>k+'='+$(k).value).join(',')+(isAi?` IA Real-ESRGAN ${$('str').value}% x${$('scale').value}`:'');
 const done=ok=>notice(ok?'✓ Foto guardada en Galería/GoPro':'No se pudo guardar completa');
 $('apply').onclick=apply;
+let espera,orig64;
+$('sliders').oninput=()=>{if(busy||!bmp)return;clearTimeout(espera);espera=setTimeout(apply,40)};
+const original=()=>{if(!orig64||orig64.de!==blob)orig64={de:blob,v:b64(blob)};return orig64.v};
 $('ai').onclick=()=>{
   if(busy)return;busy=true;isAi=false;say('Preparando IA… no cierres la app');
   $('prog').hidden=false;$('barra').value=0;$('pct').textContent='Preparando IA…';
@@ -205,7 +208,13 @@ window.aiDone=async()=>{
 const antes=on=>{if(on&&blob){URL.revokeObjectURL($('before').src);$('before').src=URL.createObjectURL(blob)}$('before').hidden=!on};
 $('orig').onpointerdown=()=>antes(true);
 $('orig').onpointerup=$('orig').onpointercancel=$('orig').onpointerleave=()=>antes(false);
-$('save').onclick=async()=>done(isAi?Android.saveAi('ia_'+name,await b64(blob),nota()):Android.save(await b64(await jpeg()),'mejorada_'+name,await b64(blob),nota()));
+$('save').onclick=()=>{
+  if(busy)return;notice('Guardando…');
+  setTimeout(async()=>{
+    if(isAi)return done(Android.saveAi('ia_'+name,await original(),nota()));
+    clearTimeout(espera);process();done(Android.save(await b64(await jpeg()),'mejorada_'+name,await original(),nota()));
+  },50);
+};
 $('saveo').onclick=async()=>done(Android.save(await b64(blob),name,'',''));
 async function reloj(){
   const d=new Date(),x=n=>'%'+n.toString(16).padStart(2,'0');
