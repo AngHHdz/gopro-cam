@@ -16,5 +16,5 @@ def load(n):
     urllib.request.urlretrieve(URL+n,n)
     return torch.load(n,map_location="cpu",weights_only=True)["params"]
 a,b=load("realesr-general-x4v3.pth"),load("realesr-general-wdn-x4v3.pth")
-net=Net(); net.load_state_dict({k:(a[k]+b[k])/2 for k in a}); net.eval()
+net=Net(); net.load_state_dict(a); net.eval()
 torch.onnx.export(net,torch.zeros(1,3,128,128),"app/src/main/assets/sr.onnx",input_names=["x"],output_names=["y"],opset_version=17)

@@ -52,10 +52,15 @@ class Ai {
                                 B += o.get(2 * W * W + q);
                             }
                             int c = base[j * cw + i];
-                            float luma = (.299f * R + .587f * G + .114f * B) * 255f / (k * k)
-                                    - (.299f * Color.red(c) + .587f * Color.green(c) + .114f * Color.blue(c));
-                            int d = Math.round(Math.max(-32, Math.min(32, luma * strength)));
-                            base[j * cw + i] = Color.rgb(clip(Color.red(c) + d), clip(Color.green(c) + d), clip(Color.blue(c) + d));
+                            float cr = Color.red(c), cg = Color.green(c), cb = Color.blue(c), n = 255f / (k * k);
+                            float y0 = .299f * cr + .587f * cg + .114f * cb;
+                            float y1 = (.299f * R + .587f * G + .114f * B) * n;
+                            float dy = lim((y1 - y0) * strength, 48);
+                            float du = lim(((B * n - y1) - (cb - y0)) * .564f * strength, 24);
+                            float dv = lim(((R * n - y1) - (cr - y0)) * .713f * strength, 24);
+                            base[j * cw + i] = Color.rgb(clip(Math.round(cr + dy + 1.403f * dv)),
+                                    clip(Math.round(cg + dy - .344f * du - .714f * dv)),
+                                    clip(Math.round(cb + dy + 1.773f * du)));
                         }
                     }
                     out.setPixels(base, 0, cw, x * scale, y * scale, cw, ch);
@@ -67,6 +72,8 @@ class Ai {
         out.compress(Bitmap.CompressFormat.JPEG, 95, jo);
         return jo.toByteArray();
     }
+
+    static float lim(float v, float m) { return Math.max(-m, Math.min(m, v)); }
 
     static int clip(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 }

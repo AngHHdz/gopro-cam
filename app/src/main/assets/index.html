@@ -14,6 +14,8 @@ details,#edit{background:var(--card);border-radius:16px;padding:8px;margin-top:1
 label{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;padding:2px 6px}
 label input,label select{width:55%;accent-color:var(--go)}
 summary{padding:8px;cursor:pointer}
+[hidden]{display:none!important}
+progress{width:100%;accent-color:var(--go)}
 </style>
 <p><b id="link">○ Sin conexión</b> <button id="conn">Conectar</button></p>
 <p id="msg" role="status">Conectando…</p>
@@ -24,8 +26,9 @@ summary{padding:8px;cursor:pointer}
 <details><summary>Parámetros</summary><div id="sets"></div></details>
 <section id="edit" hidden>
 <div id="view"><canvas id="c"></canvas><img id="before" alt="Original" hidden></div>
+<div id="prog" hidden><progress id="barra" max="100" value="0"></progress><div id="pct" role="status"></div></div>
 <p><button id="ai">Mejorar con IA</button></p>
-<label>Fuerza IA<input type="range" id="str" min="0" max="100" value="50"></label>
+<label>Fuerza IA<input type="range" id="str" min="0" max="100" value="85"></label>
 <label>Tamaño<select id="scale"><option value="1">Original</option><option value="2">x2 (mucho más lento)</option></select></label>
 <div id="presets"></div><div id="sliders"></div>
 <button id="apply">Aplicar</button><button id="orig">Ver original</button><button id="save">Guardar mejorada</button><button id="saveo">Guardar original</button>
@@ -116,7 +119,7 @@ function auto(){
   }
   d.sort((a,b)=>a-b);noise=Math.max(2,d[d.length>>1]*1.5);
   const dark=sum/n<90;
-  set({som:dark?45:20,luz:dark?70:45,wb:40,nr:Math.min(90,Math.round(noise*12+(dark?20:0))),nit:noise>6?30:50,con:10,sat:108,temp:0});
+  set({som:dark?45:20,luz:dark?55:35,wb:0,nr:Math.min(90,Math.round(noise*12+(dark?20:0))),nit:noise>6?30:50,con:10,sat:108,temp:0});
 }
 function apply(){
   isAi=false;
@@ -190,13 +193,14 @@ const done=ok=>notice(ok?'✓ Foto guardada en Galería/GoPro':'No se pudo guard
 $('apply').onclick=apply;
 $('ai').onclick=()=>{
   if(busy)return;busy=true;isAi=false;say('Preparando IA… no cierres la app');
-  setTimeout(async()=>{process();Android.enhance(await b64(await jpeg()),+$('scale').value,+$('str').value)},50);
+  $('prog').hidden=false;$('barra').value=0;$('pct').textContent='Preparando IA…';
+  setTimeout(async()=>{const nit=$('nit').value;$('nit').value=0;process();$('nit').value=nit;Android.enhance(await b64(await jpeg()),+$('scale').value,+$('str').value)},50);
 };
-window.aiProgress=p=>say(`IA ${p}% (puede tardar varios minutos)`);
-window.aiFail=e=>{busy=false;say('La IA falló: '+e)};
+window.aiProgress=p=>{$('barra').value=p;$('pct').textContent=`IA ${p}% (no cierres la app)`};
+window.aiFail=e=>{$('prog').hidden=true;busy=false;say('La IA falló: '+e)};
 window.aiDone=async()=>{
   const i=await createImageBitmap(await (await get('/ai.jpg')).blob()),c=$('c');
-  c.width=i.width;c.height=i.height;c.getContext('2d').drawImage(i,0,0);isAi=true;busy=false;notice('IA aplicada. Mantén Ver original para comparar.');
+  c.width=i.width;c.height=i.height;c.getContext('2d').drawImage(i,0,0);isAi=true;busy=false;$('prog').hidden=true;say('Listo');notice('IA aplicada. Mantén Ver original para comparar.');
 };
 const antes=on=>{if(on&&blob){URL.revokeObjectURL($('before').src);$('before').src=URL.createObjectURL(blob)}$('before').hidden=!on};
 $('orig').onpointerdown=()=>antes(true);
@@ -261,7 +265,7 @@ $('doc').onclick=async()=>{
     }
     for(let j=0;j<N;j++)for(let k=0;k<3;k++)ref[j*4+k]=sum[j*3+k]/cnt[j];
     blob=first.b;bmp=await createImageBitmap(img);name=first.f.split('/').pop();
-    $('edit').hidden=false;auto();set({luz:35,wb:15,nr:0,nit:25,con:5,sat:100,temp:0});show();
+    $('edit').hidden=false;auto();set({luz:35,wb:0,nr:0,nit:25,con:5,sat:100,temp:0});show();
     notice('Fusión lista. Guardar mejorada la conserva.');
   }catch(e){say('Falló la fusión: '+e.message)}
   finally{busy=false;if(viendo)Android.live(true)}
