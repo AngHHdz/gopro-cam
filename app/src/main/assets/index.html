@@ -43,7 +43,6 @@ label{display:flex;justify-content:space-between;align-items:center;gap:10px;tex
 <section class="panel"><div class="panel-head"><div><div class="eyebrow">02 / PROCESAMIENTO</div><h2>Laboratorio fotográfico</h2></div><span class="eyebrow">AI TOOLS</span></div><p class="sdMuted">Restaura ruido, mejora iluminación y compara el resultado antes de guardarlo.</p><div id="photoLabMount"></div></section>
 </main>
 <script>
-<script>
 const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t, wait=ms=>new Promise(r=>setTimeout(r,ms));
 const get=async p=>{const r=await fetch(p,{cache:'no-store'});if(!r.ok)throw Error(p);return r};
 const G='/gp/gpControl', cmd=p=>get(G+'/command/'+p);
