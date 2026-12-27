@@ -85,13 +85,13 @@ $('shot').onclick=async()=>{
       let f=before;for(let i=0;i<30&&f===before;i++){await wait(1000);f=await last().catch(()=>before)}
       if(f===before)throw Error();
       say('Descargando…');
-      blob=await (await get('/videos/DCIM/'+f)).blob();bmp=await createImageBitmap(blob);
-      name=f.split('/').pop();isAi=false;show();$('edit').hidden=false;auto();say('Foto lista. Pulsa Aplicar para mejorar.');if(viendo)Android.live(true);
+      blob=await bajar(f);bmp=await createImageBitmap(blob);
+      name=f.split('/').pop();isAi=false;show();$('edit').hidden=false;auto();say('Foto lista. Pulsa Aplicar para mejorar.');
     }else{
       await cmd('shutter?p='+(rec?0:1));rec=!rec;$('shot').className=rec?'rec':'';
       say(rec?'Capturando (pulsa para detener)':'Guardado en la cámara');
     }
-  }catch{say('Falló. Revisa la conexión y la SD.')}
+  }catch(e){say('Falló: '+(e.message||'revisa la conexión y la SD'))}
   finally{busy=false}
 };
 
@@ -221,11 +221,25 @@ async function reloj(){
   await cmd('setup/date_time?p='+[d.getFullYear()%100,d.getMonth()+1,d.getDate(),d.getHours(),d.getMinutes(),d.getSeconds()].map(x).join('')).catch(()=>{});
 }
 /* Foto documental: fusiona tomas reales, sin IA */
+async function bajar(f){
+  if(viendo)Android.live(false);
+  try{
+    for(let i=1;;i++){
+      try{
+        await wait(i*1000);
+        const b=await (await get('/videos/DCIM/'+f)).blob();
+        if(b.size>1000){await createImageBitmap(b);return b}
+      }catch(e){}
+      if(i===7)throw Error('no se pudo descargar '+f.split('/').pop());
+      say('Reintentando descarga '+i+'/6…');
+    }
+  }finally{if(viendo)Android.live(true)}
+}
 async function toma(){
   const before=await last();await cmd('shutter?p=1');
   let f=before;for(let i=0;i<30&&f===before;i++){await wait(1000);f=await last().catch(()=>before)}
   if(f===before)throw Error('sin foto nueva');
-  return {f,b:await (await get('/videos/DCIM/'+f)).blob()};
+  return {f,b:await bajar(f)};
 }
 function pixels(img){
   const c=document.createElement('canvas');c.width=img.width;c.height=img.height;
