@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
     static final String HOST = "appassets.androidplatform.net";
+    private volatile Network cameraWifiNetwork;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -36,6 +37,7 @@ public class MainActivity extends Activity {
         connect();
         WebView w = new WebView(this);
         w.getSettings().setJavaScriptEnabled(true);
+        w.getSettings().setDomStorageEnabled(true);
         w.addJavascriptInterface(this, "Android");
         w.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
@@ -80,6 +82,26 @@ public class MainActivity extends Activity {
         w.loadUrl("https://" + HOST + "/");
     }
 
+    @JavascriptInterface public String useInternetForCloud() {
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        for (Network network : cm.getAllNetworks()) {
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            if (caps == null ||
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) continue;
+            if (cameraWifiNetwork != null && network.equals(cameraWifiNetwork)) continue;
+            cm.bindProcessToNetwork(network);
+            return "Internet disponible por " +
+                (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "datos móviles" : "Wi-Fi") + ".";
+        }
+        return "No se encontró una conexión a Internet validada. Conecta datos móviles o una Wi-Fi con Internet.";
+    }
+
+    @JavascriptInterface public void restoreCameraNetwork() {
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        cm.bindProcessToNetwork(cameraWifiNetwork);
+    }
+
     @JavascriptInterface public String connect() {
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
         Network cameraWifi = null;
@@ -98,6 +120,7 @@ public class MainActivity extends Activity {
             if (cameraWifi != null) break;
         }
         if (cameraWifi != null) {
+            cameraWifiNetwork = cameraWifi;
             cm.bindProcessToNetwork(cameraWifi);
             return "Wi-Fi de GoPro detectado. Comprobando cámara…";
         }
