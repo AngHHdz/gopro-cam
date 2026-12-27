@@ -7,6 +7,8 @@ import android.os.Bundle;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.app.AlertDialog;
+import android.media.ExifInterface;
+import java.security.MessageDigest;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
 import android.view.Surface;
@@ -37,6 +39,8 @@ public class MainActivity extends Activity {
                 if (!HOST.equals(u.getHost())) return null;
                 String path = u.getEncodedPath() + (u.getEncodedQuery() == null ? "" : "?" + u.getEncodedQuery());
                 try {
+                    if (path.equals("/ai.jpg") && result != null)
+                        return new WebResourceResponse("image/jpeg", null, new ByteArrayInputStream(result));
                     if (path.equals("/")) return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"));
                     int[] ports = path.startsWith("/gp/gpControl") ? new int[]{80} : new int[]{8080, 80};
                     for (int port : ports) {
@@ -211,7 +215,34 @@ public class MainActivity extends Activity {
         }
     }
 
-    @JavascriptInterface public boolean save(String data, String name) {
+    volatile byte[] result;
+    volatile boolean working;
+
+    void js(String code) { web.post(() -> web.evaluateJavascript(code, null)); }
+
+    @JavascriptInterface public void enhance(String data, int scale, int percent) {
+        if (working) return;
+        working = true;
+        result = null;
+        new Thread(() -> {
+            try {
+                result = Ai.run(this, Base64.decode(data, Base64.DEFAULT), scale, percent / 100f, p -> js("aiProgress(" + p + ")"));
+                js("aiDone()");
+            } catch (Throwable e) {
+                js("aiFail('" + e.getClass().getSimpleName() + "')");
+            } finally { working = false; }
+        }).start();
+    }
+
+    @JavascriptInterface public boolean saveAi(String name, String original, String note) {
+        return result != null && store(result, name, original, note);
+    }
+
+    @JavascriptInterface public boolean save(String data, String name, String original, String note) {
+        return store(Base64.decode(data, Base64.DEFAULT), name, original, note);
+    }
+
+    boolean store(byte[] jpg, String name, String original, String note) {
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, name.replaceAll("[^A-Za-z0-9_.-]", "_"));
         v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
@@ -219,10 +250,19 @@ public class MainActivity extends Activity {
         Uri u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
         if (u == null) return false;
         try (OutputStream o = getContentResolver().openOutputStream(u)) {
-            o.write(Base64.decode(data, Base64.DEFAULT));
-            runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Foto guardada")
-                    .setMessage("Está en Galería, carpeta GoPro.").setPositiveButton("Aceptar", null).show());
-            return true;
+            o.write(jpg);
         } catch (IOException e) { return false; }
+        if (!original.isEmpty()) try (android.os.ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(u, "rw")) {
+            byte[] src = Base64.decode(original, Base64.DEFAULT);
+            ExifInterface from = new ExifInterface(new ByteArrayInputStream(src)), to = new ExifInterface(fd.getFileDescriptor());
+            for (String tag : new String[]{"DateTime", "DateTimeOriginal", "Make", "Model", "FNumber", "ExposureTime",
+                    "ISOSpeedRatings", "FocalLength", "WhiteBalance", "ExposureBiasValue"})
+                if (from.getAttribute(tag) != null) to.setAttribute(tag, from.getAttribute(tag));
+            StringBuilder hash = new StringBuilder();
+            for (byte x : MessageDigest.getInstance("SHA-256").digest(src)) hash.append(String.format("%02x", x & 255));
+            to.setAttribute("UserComment", note + " | original SHA-256 " + hash);
+            to.saveAttributes();
+        } catch (Exception e) { return false; }
+        return true;
     }
 }

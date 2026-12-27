@@ -11,6 +11,9 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu && pip install onnx==1.17.0 && python tools/export.py
       - run: gradle assembleDebug
       - run: cp app/build/outputs/apk/debug/app-debug.apk gopro-cam.apk && gh release create v${{ github.run_number }} gopro-cam.apk --title "v${{ github.run_number }}" --notes APK
         env:
