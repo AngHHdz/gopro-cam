@@ -232,8 +232,14 @@
     }
     button.disabled=true;$('sdAi').disabled=true;$('sdSave').disabled=true;
     cloudBlob=null;
-    showProgress(0,'Conectando con Retinexformer en Hugging Face…',true);
+    showProgress(0,'Preparando conexión a Internet sin perder la configuración Wi-Fi de la GoPro…',true);
+    let internetBound=false;
     try{
+      const networkMessage=Android.useInternetForCloud();
+      if(!networkMessage || !networkMessage.startsWith('Internet disponible'))
+        throw new Error(networkMessage||'No hay una red de Internet disponible.');
+      internetBound=true;
+      showProgress(2,'Conectando con Retinexformer en Hugging Face…',true);
       const {Client}=await import('https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js');
       const app=await Client.connect('CaiYuanhao/Retinexformer');
       showProgress(5,'Subiendo fotografía a la nube…',true);
@@ -256,6 +262,7 @@
       showProgress(0,'No se pudo completar la mejora en nube: '+message);
       $('sdAiStatus').textContent='La nube no está disponible. Puedes usar IA local sin enviar la fotografía.';
     }finally{
+      if(internetBound){try{Android.restoreCameraNetwork();}catch(ignore){}}
       button.disabled=!sourceBlob;$('sdAi').disabled=!sourceImage||!Android.aiReady();
     }
   }
