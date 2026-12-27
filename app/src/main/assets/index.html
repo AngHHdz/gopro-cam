@@ -222,18 +222,18 @@ async function reloj(){
 }
 /* Foto documental: fusiona tomas reales, sin IA */
 async function bajar(f){
-  if(viendo)Android.live(false);
+  const pausa=viendo&&!enRafaga;if(pausa)Android.live(false);
   try{
     for(let i=1;;i++){
       try{
-        await wait(i*1000);
+        await wait((i-1)*1000);
         const b=await (await get('/videos/DCIM/'+f)).blob();
         if(b.size>1000){await createImageBitmap(b);return b}
       }catch(e){}
       if(i===7)throw Error('no se pudo descargar '+f.split('/').pop());
       say('Reintentando descarga '+i+'/6…');
     }
-  }finally{if(viendo)Android.live(true)}
+  }finally{if(pausa)Android.live(true)}
 }
 async function toma(){
   const before=await last();await cmd('shutter?p=1');
@@ -259,19 +259,52 @@ function shift(a,b,w,h){
   }
   return [bx,by];
 }
+let enRafaga=false;
+const media=async()=>(await (await get('/gp/gpMediaList')).json()).media.flatMap(d=>d.fs.map(f=>({...f,d:d.d})));
+async function rafaga(){
+  const m=info.modes.find(m=>m.value===2);
+  const sub=m.settings.find(q=>/current_sub_?mode/.test(q.path_segment))?.options.find(o=>/burst/i.test(o.display_name))?.value??0;
+  await cmd('mode?p=2');await wait(400);await cmd('sub_mode?mode=2&sub_mode='+sub);
+  const rate=m.settings.find(q=>/burst/i.test(q.display_name));
+  if(rate){ /* la rafaga mas corta con al menos 5 fotos */
+    const n=o=>(o.display_name.match(/\d+/g)||[0,9]).map(Number);
+    const o=rate.options.filter(o=>n(o)[0]>=5).sort((a,b)=>n(a)[0]-n(b)[0]||n(a)[1]-n(b)[1])[0];
+    if(o)await get(`${G}/setting/${rate.id}/${o.value}`).catch(()=>{});
+  }
+  const antes=new Set((await media()).map(f=>f.d+f.n));
+  say('Ráfaga… no muevas la cámara');await wait(500);await cmd('shutter?p=1');
+  let g;
+  for(let i=0;i<30&&!g;i++){
+    await wait(700);
+    if(+(await (await get(G+'/status')).json()).status['8'])continue;
+    g=(await media()).find(f=>f.b&&!antes.has(f.d+f.n));
+  }
+  if(!g)throw Error('la ráfaga no apareció en la SD');
+  const faltan=(g.m||[]).map(Number),todas=[];
+  for(let i=+g.b;i<=+g.l;i++)if(!faltan.includes(i))todas.push(g.d+'/'+g.n.slice(0,4)+String(i).padStart(4,'0')+'.JPG');
+  const k=Math.min(5,todas.length);
+  return Array.from({length:k},(_,i)=>todas[Math.floor(i*todas.length/k)]);
+}
+async function nitidez(b){
+  const i=await createImageBitmap(b,{resizeWidth:800}),p=pixels(i).data,r=i.width*4;let e=0;
+  for(let j=r;j<p.length-r;j+=12)e+=Math.abs(4*p[j+1]-p[j-3]-p[j+5]-p[j+1-r]-p[j+1+r]);
+  return e;
+}
 $('doc').onclick=async()=>{
-  if(busy||rec)return;
-  if(mode!==1||+st.status['44']===1)return say('Selecciona Photo > Single');
-  busy=true;
+  if(busy||rec||!info)return;
+  busy=true;const previo=mode,previoSub=+st.status['44'],veia=viendo;
   try{
-    say('Toma 1 de 5. No muevas la cámara.');
-    isAi=false;const first=await toma();let img=pixels(await createImageBitmap(first.b));
+    if(veia){enRafaga=true;Android.live(false)}
+    const nombres=await rafaga(),fotos=[];enRafaga=true;
+    for(const f of nombres){say(`Descargando ${fotos.length+1} de ${nombres.length}…`);const b=await bajar(f);fotos.push({f,b,n:await nitidez(b)})}
+    fotos.sort((a,b)=>b.n-a.n);
+    const first=fotos[0];let img=pixels(await createImageBitmap(first.b));
     const w=img.width,h=img.height,N=w*h,ref=img.data;
     const sum=new Uint16Array(N*3),cnt=new Uint8Array(N).fill(1);
     for(let j=0;j<N;j++)for(let k=0;k<3;k++)sum[j*3+k]=ref[j*4+k];
-    for(let n=2;n<=5;n++){
-      say(`Toma ${n} de 5. No muevas la cámara.`);
-      const d=pixels(await createImageBitmap((await toma()).b)).data;
+    for(let n=1;n<fotos.length;n++){
+      say(`Fusionando ${n+1} de ${fotos.length}…`);await wait(20);
+      const d=pixels(await createImageBitmap(fotos[n].b)).data;
       const [dx,dy]=shift(ref,d,w,h);
       for(let y=1;y<h-1;y++){
         const yy=y+dy;if(yy<1||yy>=h-1)continue;
@@ -287,11 +320,15 @@ $('doc').onclick=async()=>{
       }
     }
     for(let j=0;j<N;j++)for(let k=0;k<3;k++)ref[j*4+k]=sum[j*3+k]/cnt[j];
-    blob=first.b;bmp=await createImageBitmap(img);name=first.f.split('/').pop();
+    isAi=false;blob=first.b;bmp=await createImageBitmap(img);name=first.f.split('/').pop();
     $('edit').hidden=false;auto();set({luz:35,wb:0,nr:0,nit:25,con:5,sat:100,temp:0});show();
     notice('Fusión lista. Guardar mejorada la conserva.');
   }catch(e){say('Falló la fusión: '+e.message)}
-  finally{busy=false;if(viendo)Android.live(true)}
+  finally{
+    await cmd('mode?p='+previo).then(()=>cmd(`sub_mode?mode=${previo}&sub_mode=${previoSub}`)).catch(()=>{});
+    await refresh().catch(()=>{});
+    enRafaga=false;busy=false;if(veia)Android.live(true);
+  }
 };
 let online=false,checking=false;
 async function check(force){
