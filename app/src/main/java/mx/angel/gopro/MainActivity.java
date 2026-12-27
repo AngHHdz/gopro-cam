@@ -78,14 +78,31 @@ public class MainActivity extends Activity {
         w.loadUrl("https://" + HOST + "/");
     }
 
-    @JavascriptInterface public void connect() {
+    @JavascriptInterface public String connect() {
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-        Network wifi = null;
+        Network cameraWifi = null;
         for (Network n : cm.getAllNetworks()) {
-            NetworkCapabilities c = cm.getNetworkCapabilities(n);
-            if (c != null && c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) wifi = n;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+            if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
+            LinkProperties links = cm.getLinkProperties(n);
+            if (links == null) continue;
+            for (LinkAddress link : links.getLinkAddresses()) {
+                String ip = link.getAddress().getHostAddress();
+                if (ip != null && ip.startsWith("10.5.5.")) {
+                    cameraWifi = n;
+                    break;
+                }
+            }
+            if (cameraWifi != null) break;
         }
-        cm.bindProcessToNetwork(wifi);
+        if (cameraWifi != null) {
+            cm.bindProcessToNetwork(cameraWifi);
+            return "Wi-Fi de GoPro detectado. Comprobando cámara…";
+        }
+        // No atar toda la app a una Wi-Fi cualquiera (por ejemplo, 192.168.1.x).
+        // Así la descarga del modelo puede usar la red normal o datos móviles.
+        cm.bindProcessToNetwork(null);
+        return "No detecto el Wi-Fi de la GoPro. Conéctate a la red de la cámara; tu teléfono está en otra red.";
     }
 
     WebView web;
