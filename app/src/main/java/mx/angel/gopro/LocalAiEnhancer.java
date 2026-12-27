@@ -30,6 +30,8 @@ public final class LocalAiEnhancer {
     public interface Progress { void update(int percent, String message); }
 
     private final Context context;
+    private ConnectivityManager requestedConnectivityManager;
+    private ConnectivityManager.NetworkCallback requestedNetworkCallback;
     public LocalAiEnhancer(Context context) {
         this.context = context.getApplicationContext();
     }
@@ -61,11 +63,6 @@ public final class LocalAiEnhancer {
             }
             if (fallback == null) fallback = n;
         }
-        if (fallback != null) {
-            progress.update(1, "Probando una red con acceso potencial a Internet…");
-            return fallback;
-        }
-
         // La Wi-Fi de la GoPro no tiene Internet. Solicita temporalmente una ruta
         // celular para descargar el modelo sin perder la conexión Wi-Fi con la cámara.
         final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
@@ -82,13 +79,23 @@ public final class LocalAiEnhancer {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build();
         try {
+            progress.update(1, "Buscando Internet por datos móviles sin desconectar la GoPro…");
             cm.requestNetwork(request, callback, 20000);
-            if (!latch.await(21, java.util.concurrent.TimeUnit.SECONDS) || result[0] == null)
-                throw new IOException("No hay Internet disponible. Conecta el teléfono a una Wi-Fi con Internet o activa datos móviles. La conexión con la GoPro puede mantenerse por Wi-Fi.");
-            return result[0];
-        } finally {
+            if (latch.await(21, java.util.concurrent.TimeUnit.SECONDS) && result[0] != null) {
+                requestedConnectivityManager = cm;
+                requestedNetworkCallback = callback;
+                return result[0];
+            }
+        } catch (Exception e) {
             try { cm.unregisterNetworkCallback(callback); } catch (Exception ignored) { }
+            if (fallback == null) throw e;
         }
+        try { cm.unregisterNetworkCallback(callback); } catch (Exception ignored) { }
+        if (fallback != null) {
+            progress.update(1, "Probando una red disponible; si no tiene Internet, conecta otra red.");
+            return fallback;
+        }
+        throw new IOException("No hay Internet disponible. Conecta el teléfono a una Wi-Fi con Internet o activa datos móviles. La conexión con la GoPro puede mantenerse por Wi-Fi.");
     }
 
     public void downloadModel(Progress progress) throws Exception {
@@ -176,6 +183,12 @@ public final class LocalAiEnhancer {
             progress.update(100, "NAFNet listo para procesar fotografías.");
         } finally {
             if (c != null) c.disconnect();
+            if (requestedConnectivityManager != null && requestedNetworkCallback != null) {
+                try { requestedConnectivityManager.unregisterNetworkCallback(requestedNetworkCallback); }
+                catch (Exception ignored) { }
+                requestedConnectivityManager = null;
+                requestedNetworkCallback = null;
+            }
             // Conserva el archivo .part si hubo un corte para permitir reanudar.
         }
     }
