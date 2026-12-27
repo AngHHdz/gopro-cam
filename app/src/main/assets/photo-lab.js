@@ -18,6 +18,10 @@
     #sdAiFeedback{margin:10px 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:rgba(255,255,255,.025)}
     #sdAiFeedback p{margin:6px 0}
     #sdSaveOriginal{border-color:var(--go)}
+    #sdAiModes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+    #sdAiModes button[aria-pressed="true"]{background:var(--go);color:#06151c;border-color:var(--go)}
+    #sdCloudNotice{padding:9px;border-left:3px solid #d9a441;background:rgba(217,164,65,.08)}
+    #sdCloud:disabled{opacity:.45}
   `;
   document.head.append(style);
   const anchor = $('see')?.parentElement || $('modes');
@@ -32,9 +36,15 @@
       <div id="sdGrid"></div>
       <p id="sdSelected" class="sdMuted">Selecciona una fotografía.</p>
       <img id="sdPreview" hidden alt="Fotografía original">
+      <div id="sdAiModes" role="group" aria-label="Motor de mejora">
+        <button id="sdModeLocal" type="button" aria-pressed="true">IA local</button>
+        <button id="sdModeCloud" type="button" aria-pressed="false">IA en nube</button>
+      </div>
+      <p id="sdCloudNotice" class="sdMuted" hidden>La fotografía se enviará a Hugging Face para procesarla con Retinexformer. El servicio gratuito tiene colas y límites variables. No uses este modo con fotos privadas. Requiere tu autorización al pulsar Mejorar en nube.</p>
       <div id="sdActions">
         <button id="sdQuick" type="button" disabled>Mejora rápida</button>
-        <button id="sdAi" type="button" disabled>Mejora con IA</button>
+        <button id="sdAi" type="button" disabled>Mejorar local</button>
+        <button id="sdCloud" type="button" disabled hidden>Mejorar en nube</button>
         <button id="sdSave" type="button" disabled>Guardar mejorada</button>
         <button id="sdReset" type="button" disabled>Ver original</button>
         <button id="sdSaveOriginal" type="button" disabled>Guardar original</button>
@@ -56,7 +66,7 @@
   anchor.after(panel);
 
   const status=$('sdStatus'), grid=$('sdGrid'), preview=$('sdPreview'), result=$('sdResult');
-  let selected=null, sourceImage=null, sourceBlob=null, processedCanvas=null, selectedName='gopro.jpg', resultMode='none';
+  let selected=null, sourceImage=null, sourceBlob=null, processedCanvas=null, cloudBlob=null, selectedName='gopro.jpg', resultMode='none', aiMode='local';
 
   function imageUrl(path) {
     return '/videos/DCIM/' + path.split('/').map(encodeURIComponent).join('/');
@@ -64,6 +74,12 @@
   function updateAiState(){
     const ready=!!(window.Android && Android.aiReady && Android.aiReady());
     $('sdAi').disabled=!ready || !sourceImage;
+    $('sdCloud').disabled=!sourceBlob;
+    $('sdCloud').hidden=aiMode!=='cloud';
+    $('sdAi').hidden=aiMode!=='local';
+    $('sdCloudNotice').hidden=aiMode!=='cloud';
+    $('sdModeLocal').setAttribute('aria-pressed',aiMode==='local'?'true':'false');
+    $('sdModeCloud').setAttribute('aria-pressed',aiMode==='cloud'?'true':'false');
     $('sdDownload').hidden=ready;
     $('sdAiStatus').textContent=ready
       ? 'NAFNet SIDD listo. Procesamiento neuronal local disponible.'
@@ -131,7 +147,7 @@
   };
 
   async function loadGallery() {
-    grid.replaceChildren(); selected=null; sourceImage=null; sourceBlob=null; processedCanvas=null; resultMode='none';
+    grid.replaceChildren(); selected=null; sourceImage=null; sourceBlob=null; processedCanvas=null; cloudBlob=null; resultMode='none';
     preview.hidden=true; result.hidden=true;
     $('sdQuick').disabled=$('sdAi').disabled=$('sdSave').disabled=$('sdReset').disabled=$('sdSaveOriginal').disabled=true;
     status.textContent='Consultando archivos de la GoPro…';
@@ -159,7 +175,7 @@
   }
 
   async function selectPhoto(file){
-    selected=file; selectedName=file.name; processedCanvas=null; resultMode='none'; result.hidden=true;
+    selected=file; selectedName=file.name; processedCanvas=null; cloudBlob=null; resultMode='none'; result.hidden=true;
     preview.hidden=false; preview.src=imageUrl(file.path);
     $('sdSelected').textContent='Cargando '+file.name+'…';
     $('sdSave').disabled=true;
@@ -197,9 +213,44 @@
     resultMode='quick';$('sdSave').disabled=false;status.textContent='Mejora rápida aplicada. No es IA.';
   }
 
+  async function runCloudAi(){
+    if(!sourceBlob || !selected)return;
+    const button=$('sdCloud');button.disabled=true;$('sdAi').disabled=true;$('sdSave').disabled=true;
+    cloudBlob=null;
+    if(!confirm('La fotografía se enviará a Hugging Face para procesarla con Retinexformer. El servicio es gratuito sujeto a cuotas y disponibilidad. ¿Autorizas subir esta imagen?')){
+      button.disabled=false;$('sdAi').disabled=!Android.aiReady();return;
+    }
+    showProgress(0,'Conectando con Retinexformer en Hugging Face…',true);
+    try{
+      const {Client}=await import('https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js');
+      const app=await Client.connect('CaiYuanhao/Retinexformer');
+      showProgress(5,'Subiendo fotografía a la nube…',true);
+      const response=await app.predict('/enhance',[sourceBlob,'LOL_v1.pth',1.0,1280,false,1.0]);
+      const output=response && response.data && response.data[0];
+      const outputUrl=typeof output==='string'?output:(output && (output.url||output.path));
+      if(!outputUrl)throw new Error('Retinexformer no devolvió una imagen. Respuesta inesperada.');
+      showProgress(90,'Descargando resultado procesado…',true);
+      const imageResponse=await fetch(outputUrl);
+      if(!imageResponse.ok)throw new Error('No se pudo descargar el resultado HTTP '+imageResponse.status);
+      cloudBlob=await imageResponse.blob();
+      if(!cloudBlob.type.startsWith('image/'))throw new Error('El servidor no devolvió un archivo de imagen.');
+      result.src=URL.createObjectURL(cloudBlob);result.hidden=false;
+      resultMode='cloud';$('sdSave').disabled=false;
+      showProgress(100,'Retinexformer terminó. Compara el resultado antes de guardarlo.');
+      $('sdAiStatus').textContent='Mejora en nube terminada. Modelo Retinexformer · Hugging Face ZeroGPU.';
+    }catch(e){
+      const message=e && e.message?e.message:String(e);
+      showProgress(0,'No se pudo completar la mejora en nube: '+message);
+      $('sdAiStatus').textContent='La nube no está disponible. Puedes usar IA local sin enviar la fotografía.';
+    }finally{
+      button.disabled=!sourceBlob;$('sdAi').disabled=!sourceImage||!Android.aiReady();
+    }
+  }
+
   function runAi(){
     if(!sourceImage || !Android.aiReady())return;
-    $('sdAi').disabled=true;$('sdSave').disabled=true;
+    $('sdAi').disabled=true;$('sdCloud').disabled=true;$('sdSave').disabled=true;
+    cloudBlob=null;
     status.textContent='Preparando fotografía para NAFNet…';
     if(!sourceBlob) { status.textContent='No se conservó el archivo original. Vuelve a seleccionar la foto.'; $('sdAi').disabled=false; return; }
     showProgress(0,'Preparando archivo original sin recomprimir…');
@@ -216,6 +267,9 @@
   $('sdReload').onclick=loadGallery;
   $('sdQuick').onclick=quickEnhance;
   $('sdAi').onclick=runAi;
+  $('sdModeLocal').onclick=()=>{aiMode='local';updateAiState();};
+  $('sdModeCloud').onclick=()=>{aiMode='cloud';updateAiState();};
+  $('sdCloud').onclick=runCloudAi;
   $('sdDownload').onclick=()=>{
     if(modelDownloadRunning)return;
     if(!window.Android || typeof Android.downloadAiModel!=='function'){
@@ -271,6 +325,14 @@
       };
       reader.onerror=()=>{$('sdSave').disabled=false;status.textContent='No se pudo leer el original para preservar EXIF.';};
       reader.readAsDataURL(sourceBlob);
+    }else if(resultMode==='cloud' && cloudBlob && sourceBlob){
+      const read64=b=>new Promise((resolve,reject)=>{
+        const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(b);
+      });
+      Promise.all([read64(cloudBlob),read64(sourceBlob)]).then(([edited64,original64])=>{
+        Android.saveEditedPhoto(edited64,original64,'nube_'+selectedName.replace(/[^A-Za-z0-9_.-]/g,'_'),
+          JSON.stringify({engine:'Retinexformer',provider:'Hugging Face ZeroGPU',mode:'cloud',generative:false,face_restoration:false}),false);
+      }).catch(e=>{status.textContent='No se pudo preparar la imagen de nube: '+e.message;$('sdSave').disabled=false;});
     }else if(resultMode==='quick' && processedCanvas && sourceBlob){
       const editedBlob= new Promise(resolve=>processedCanvas.toBlob(resolve,'image/jpeg',.97));
       const read64=b=>new Promise((resolve,reject)=>{
