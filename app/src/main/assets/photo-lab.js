@@ -79,14 +79,17 @@
     $('sdAi').disabled=!ready || !sourceImage;
     $('sdCloud').disabled=!sourceBlob;
     $('sdCloud').hidden=aiMode!=='cloud';
+    $('sdCloudConsent').checked=false;
     $('sdAi').hidden=aiMode!=='local';
     $('sdCloudNotice').hidden=aiMode!=='cloud';
     $('sdModeLocal').setAttribute('aria-pressed',aiMode==='local'?'true':'false');
     $('sdModeCloud').setAttribute('aria-pressed',aiMode==='cloud'?'true':'false');
     $('sdDownload').hidden=ready;
-    $('sdAiStatus').textContent=ready
-      ? 'NAFNet SIDD listo. Procesamiento neuronal local disponible.'
-      : 'NAFNet no instalado. Descarga inicial de 117 MB; no requiere conexión con la GoPro. Las fotografías se procesan localmente.';
+    $('sdAiStatus').textContent=aiMode==='cloud'
+      ? 'Nube seleccionada: Retinexformer. La fotografía solo se sube al marcar la autorización y pulsar Mejorar en nube.'
+      : (ready
+        ? 'Modo local listo: NAFNet SIDD + recuperación tonal conservadora. La fotografía permanece en el teléfono.'
+        : 'Modo local: NAFNet no instalado. Descarga inicial de 117 MB; después funciona sin Internet.');
   }
   function showProgress(percent, message, indeterminate=false) {
     const bar=$('sdProgress'), label=$('sdProgressText');
