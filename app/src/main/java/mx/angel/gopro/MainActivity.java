@@ -30,6 +30,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
     static final String HOST = "appassets.androidplatform.net";
     private volatile Network cameraWifiNetwork;
+    private volatile ConnectivityManager cloudConnectivityManager;
+    private volatile ConnectivityManager.NetworkCallback cloudNetworkCallback;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -94,12 +96,49 @@ public class MainActivity extends Activity {
             return "Internet disponible por " +
                 (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "datos móviles" : "Wi-Fi") + ".";
         }
-        return "No se encontró una conexión a Internet validada. Conecta datos móviles o una Wi-Fi con Internet.";
+
+        // GoPro Wi-Fi has no Internet. Explicitly request a cellular route if Android
+        // has not kept mobile data active alongside the camera's Wi-Fi.
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final Network[] selected = new Network[1];
+        final ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) { selected[0] = network; }
+            @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    selected[0] = network;
+                    latch.countDown();
+                }
+            }
+            @Override public void onUnavailable() { latch.countDown(); }
+        };
+        try {
+            NetworkRequest request = new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build();
+            cm.requestNetwork(request, callback, 20000);
+            if (latch.await(21, java.util.concurrent.TimeUnit.SECONDS) && selected[0] != null) {
+                cloudConnectivityManager = cm;
+                cloudNetworkCallback = callback;
+                cm.bindProcessToNetwork(selected[0]);
+                return "Internet disponible por datos móviles.";
+            }
+        } catch (Exception e) {
+            android.util.Log.w("GoProCam", "No se pudo solicitar red celular para IA nube", e);
+        }
+        try { cm.unregisterNetworkCallback(callback); } catch (Exception ignored) { }
+        return "No se encontró una conexión a Internet validada. Activa datos móviles o conecta una Wi-Fi con Internet.";
     }
 
     @JavascriptInterface public void restoreCameraNetwork() {
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
         cm.bindProcessToNetwork(cameraWifiNetwork);
+        if (cloudConnectivityManager != null && cloudNetworkCallback != null) {
+            try { cloudConnectivityManager.unregisterNetworkCallback(cloudNetworkCallback); }
+            catch (Exception ignored) { }
+            cloudConnectivityManager = null;
+            cloudNetworkCallback = null;
+        }
     }
 
     @JavascriptInterface public String connect() {
