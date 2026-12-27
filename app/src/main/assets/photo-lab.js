@@ -40,7 +40,10 @@
         <button id="sdModeLocal" type="button" aria-pressed="true">IA local</button>
         <button id="sdModeCloud" type="button" aria-pressed="false">IA en nube</button>
       </div>
-      <p id="sdCloudNotice" class="sdMuted" hidden>La fotografía se enviará a Hugging Face para procesarla con Retinexformer. El servicio gratuito tiene colas y límites variables. No uses este modo con fotos privadas. Requiere tu autorización al pulsar Mejorar en nube.</p>
+      <div id="sdCloudNotice" hidden>
+        <p class="sdMuted">La fotografía se enviará a Hugging Face para procesarla con Retinexformer. El servicio gratuito tiene colas y límites variables. No uses este modo con fotos privadas.</p>
+        <label class="sdMuted"><input id="sdCloudConsent" type="checkbox"> Autorizo enviar esta fotografía a Hugging Face para procesarla.</label>
+      </div>
       <div id="sdActions">
         <button id="sdQuick" type="button" disabled>Mejora rápida</button>
         <button id="sdAi" type="button" disabled>Mejorar local</button>
@@ -215,11 +218,17 @@
 
   async function runCloudAi(){
     if(!sourceBlob || !selected)return;
-    const button=$('sdCloud');button.disabled=true;$('sdAi').disabled=true;$('sdSave').disabled=true;
-    cloudBlob=null;
-    if(!confirm('La fotografía se enviará a Hugging Face para procesarla con Retinexformer. El servicio es gratuito sujeto a cuotas y disponibilidad. ¿Autorizas subir esta imagen?')){
-      button.disabled=false;$('sdAi').disabled=!Android.aiReady();return;
+    const button=$('sdCloud');
+    if(!$('sdCloudConsent').checked){
+      showProgress(0,'Para usar IA en nube, marca primero la autorización de envío.');
+      return;
     }
+    if(sourceBlob.size>15*1024*1024){
+      showProgress(0,'La fotografía supera 15 MB. Usa IA local o selecciona una versión más ligera.');
+      return;
+    }
+    button.disabled=true;$('sdAi').disabled=true;$('sdSave').disabled=true;
+    cloudBlob=null;
     showProgress(0,'Conectando con Retinexformer en Hugging Face…',true);
     try{
       const {Client}=await import('https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js');
@@ -230,7 +239,8 @@
       const outputUrl=typeof output==='string'?output:(output && (output.url||output.path));
       if(!outputUrl)throw new Error('Retinexformer no devolvió una imagen. Respuesta inesperada.');
       showProgress(90,'Descargando resultado procesado…',true);
-      const imageResponse=await fetch(outputUrl);
+      const resolvedUrl=new URL(outputUrl,'https://caiyuanhao-retinexformer.hf.space/').href;
+      const imageResponse=await fetch(resolvedUrl);
       if(!imageResponse.ok)throw new Error('No se pudo descargar el resultado HTTP '+imageResponse.status);
       cloudBlob=await imageResponse.blob();
       if(!cloudBlob.type.startsWith('image/'))throw new Error('El servidor no devolvió un archivo de imagen.');
