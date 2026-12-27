@@ -2,7 +2,7 @@ plugins { id "com.android.application" version "8.5.2" }
 android {
     namespace "mx.angel.gopro"
     compileSdk 34
-    defaultConfig { applicationId "mx.angel.gopro"; minSdk 29; targetSdk 34; versionCode 16; versionName "1.11.0-gopro-studio" }
+    defaultConfig { applicationId "mx.angel.gopro"; minSdk 29; targetSdk 34; versionCode 17; versionName "1.11.1-camera-connection-fix" }
 }
 dependencies {
     // Runtime local para ejecutar modelos ONNX en Android. CPU primero; aceleradores se validan por dispositivo.
