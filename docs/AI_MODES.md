@@ -26,3 +26,15 @@
 ## Known implementation boundary
 - Retinexformer is currently cloud-only in this release. Running it locally on Android would require converting and validating a compatible ONNX/TFLite model and profiling memory/latency on the target phone.
 - The local mode is NAFNet + conservative tonal processing, not a multi-network cascade.
+
+
+## GoPro Studio 1.11.0 interface and quality guard
+- The camera screen now uses a dark, high-contrast GoPro-inspired layout with cyan action accents and a dedicated capture card.
+- The SD photo lab has a gallery-first workflow and an interactive before/after opacity comparison.
+- Local NAFNet output passes through `ImageQualityGuard`: it measures average luma deviation from the untouched source, limits extreme per-channel changes and blends toward the source when the global change exceeds a strength-dependent threshold. This is a conservative guard, not a semantic face/detail validator.
+- The original SD image remains read-only. Export continues through the existing EXIF and SHA-256 save path.
+
+## Super-resolution integration status
+- BSRGAN/NCNN x2/x4 is not enabled in this build. UGscaler's application source uses a non-commercial license, so its implementation cannot be copied into this app for redistribution without separate permission.
+- Upscayl's desktop UI is not an Android library; its NCNN backend is AGPL-3.0 and would require a deliberate licensing and source-distribution decision before reuse.
+- The next safe step is an independently implemented Android NCNN/ONNX super-resolution module using a model and runtime whose licenses are verified, plus device profiling and artifact tests. Until that exists, the app must not label any interpolation or canvas resize as AI upscaling.
