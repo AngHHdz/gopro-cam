@@ -373,6 +373,17 @@ public class MainActivity extends Activity {
         return out.toString();
     }
 
+    private String sha256File(File file) throws Exception {
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new BufferedInputStream(new FileInputStream(file))){
+            byte[] buffer=new byte[128*1024];
+            for(int n;(n=in.read(buffer))!=-1;)digest.update(buffer,0,n);
+        }
+        StringBuilder out=new StringBuilder();
+        for(byte b:digest.digest())out.append(String.format(java.util.Locale.US,"%02x",b&255));
+        return out.toString();
+    }
+
     private void copyExifAndAnnotate(File original, File enhanced, String adjustments, boolean documentMode) {
         try {
             ExifInterface src = new ExifInterface(original.getAbsolutePath());
@@ -528,7 +539,7 @@ public class MainActivity extends Activity {
                 publishFile(enhancedFile,safe,"image/jpeg",folder,false);
                 JSONObject manifest=new JSONObject();
                 manifest.put("source_sha256",sha256Bytes(original));
-                manifest.put("enhanced_sha256",sha256Bytes(enhanced));
+                manifest.put("enhanced_sha256",sha256File(enhancedFile));
                 manifest.put("mode",documentMode?"document":"manual-edit");
                 manifest.put("adjustments",new JSONObject(adjustmentsJson==null?"{}":adjustmentsJson));
                 manifest.put("created_at",new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX",
